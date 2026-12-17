@@ -43,7 +43,7 @@ func mayAllocate(name string) bool {
 		return false
 	}
 	for _, prefix := range [...]string{
-		"makeslice", "growslice", "moveSlice", "mallocgc", "newobject",
+		"nogcRegionSlice", "makeslice", "growslice", "moveSlice", "mallocgc", "newobject",
 		"makemap", "mapassign", "makechan", "newproc", "convT",
 		"concatstring", "slicebytetostring", "slicerunetostring",
 		"stringtoslicebyte", "stringtoslicerune",

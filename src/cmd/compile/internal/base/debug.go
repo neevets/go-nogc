@@ -62,6 +62,7 @@ type DebugFlags struct {
 	MergeLocalsHTrace     int    `help:"hash-selected trace debug output for locals merging"`
 	Nil                   int    `help:"print information about nil checks"`
 	NoDeadLocals          int    `help:"disable deadlocals pass" concurrent:"ok"`
+	NoGCRegion            int    `help:"borrow reusable runtime buffers for dynamic local byte slices" concurrent:"ok"`
 	NoGCReport            int    `help:"report slice placement and possible allocation calls after SSA optimization"`
 	NoGCStack             int    `help:"use bounded stack buffers for non-escaping byte slices" concurrent:"ok"`
 	NoOpenDefer           int    `help:"disable open-coded defers" concurrent:"ok"`

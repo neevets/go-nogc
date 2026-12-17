@@ -556,8 +556,14 @@ func walkMakeSlice(n *ir.MakeExpr, init *ir.Nodes) ir.Node {
 		fnname = "makeslice"
 		argtype = types.Types[types.TINT]
 	}
-	fn := typecheck.LookupRuntime(fnname)
-	ptr := mkcall1(fn, types.Types[types.TUNSAFEPTR], init, reflectdata.MakeSliceElemRType(base.Pos, n), typecheck.Conv(len, argtype), typecheck.Conv(cap, argtype))
+	elem := reflectdata.MakeSliceElemRType(base.Pos, n)
+	length, capacity := typecheck.Conv(len, argtype), typecheck.Conv(cap, argtype)
+	var ptr *ir.CallExpr
+	if token := byteRegionTokens[n]; token != nil && fnname == "makeslice" {
+		ptr = mkcall("nogcRegionSlice", types.Types[types.TUNSAFEPTR], init, elem, length, capacity, typecheck.NodAddr(token))
+	} else {
+		ptr = mkcall(fnname, types.Types[types.TUNSAFEPTR], init, elem, length, capacity)
+	}
 	ptr.MarkNonNil()
 	len = typecheck.Conv(len, types.Types[types.TINT])
 	cap = typecheck.Conv(cap, types.Types[types.TINT])

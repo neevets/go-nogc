@@ -1,0 +1,89 @@
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package walk
+
+import (
+	"cmd/compile/internal/base"
+	"cmd/compile/internal/ir"
+	"cmd/compile/internal/typecheck"
+	"cmd/compile/internal/types"
+)
+
+// byteRegionTokens is scoped to Walk. Each site gets its own stack token
+// even when two makes have identical lengths and element types.
+var byteRegionTokens map[*ir.MakeExpr]*ir.Name
+
+func planByteRegions(fn *ir.Func) {
+	if base.Flag.CompilingRuntime || base.Flag.N != 0 || base.Flag.ASan || base.Flag.MSan ||
+		fn.Pragma&ir.Nosplit != 0 || fn.Wrapper() || fn.ABIWrapper() {
+		return
+	}
+
+	// move2heap only recognizes stack addresses. A borrowed buffer must
+	// never reach it. Tail calls can bypass our normal exit sequence.
+	var sites []*ir.MakeExpr
+	var appends []*ir.CallExpr
+	skip := ir.Any(fn, func(n ir.Node) bool {
+		switch n.Op() {
+		case ir.OMOVE2HEAP, ir.OTAILCALL:
+			return true
+		case ir.OAPPEND:
+			call := n.(*ir.CallExpr)
+			if call.AppendNoAlias && call.Type().Elem().IsKind(types.TUINT8) {
+				appends = append(appends, call)
+			}
+		case ir.OMAKESLICE:
+			m := n.(*ir.MakeExpr)
+			if len(sites) < 4 && regionCandidate(m) {
+				sites = append(sites, m)
+			}
+		}
+		return false
+	})
+	if skip || len(sites) == 0 {
+		return
+	}
+	// The no-alias growth helpers may call freegc on the old backing
+	// store. They cannot distinguish a borrowed slot from heap memory.
+	for _, call := range appends {
+		call.AppendNoAlias = false
+	}
+
+	// Register cleanup before any user defer. A defer installed before
+	// a make may read the buffer via a closure, even during unwinding.
+	byteRegionTokens = make(map[*ir.MakeExpr]*ir.Name, len(sites))
+	var prefix ir.Nodes
+	for _, site := range sites {
+		token := typecheck.TempAt(fn.Pos(), fn, types.Types[types.TINT])
+		byteRegionTokens[site] = token
+		prefix.Append(typecheck.Stmt(ir.NewAssignStmt(fn.Pos(), token, nil)))
+		call := typecheck.Call(fn.Pos(), typecheck.LookupRuntime("nogcRegionRelease"),
+			[]ir.Node{typecheck.NodAddrAt(fn.Pos(), token)}, false)
+		d := ir.NewGoDeferStmt(fn.Pos(), ir.ODEFER, call)
+		typecheck.Stmt(d)
+		// Escape analysis has already run. This defer runs exactly once
+		// per invocation and the wrapper captures only &token by value.
+		d.SetEsc(ir.EscNever)
+		clo := d.Call.(*ir.CallExpr).Fun.(*ir.ClosureExpr)
+		clo.SetEsc(ir.EscNone)
+		clo.Func.ClosureVars[0].Outer.SetByval(true)
+		prefix.Append(d)
+	}
+	fn.Body.Prepend(prefix...)
+}
+
+func regionCandidate(n *ir.MakeExpr) bool {
+	if n.Esc() != ir.EscNone || !n.Type().Elem().IsKind(types.TUINT8) || byteSliceBounds[n] != 0 {
+		return false
+	}
+	capacity := n.Cap
+	if capacity == nil {
+		capacity = n.Len
+	}
+	// Match the existing makeslice path. Leave 64-bit arguments on
+	// 32-bit targets to makeslice64, which checks for truncation.
+	return !ir.IsSmallIntConst(capacity) && n.Len.Type().Size() <= int64(types.PtrSize) &&
+		capacity.Type().Size() <= int64(types.PtrSize)
+}

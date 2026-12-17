@@ -31,7 +31,12 @@ func Walk(fn *ir.Func) {
 		staticValues = nil
 		shapeConvSources = nil
 		byteSliceBounds = nil
+		byteRegionTokens = nil
 	}()
+
+	if base.Debug.NoGCRegion != 0 {
+		planByteRegions(fn)
+	}
 
 	errorsBefore := base.Errors()
 	order(fn)

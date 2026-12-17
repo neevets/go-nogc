@@ -311,3 +311,7 @@ func asanregisterglobals(unsafe.Pointer, uintptr)
 
 // used by testing.B.Loop
 func KeepAlive(interface{})
+
+// Experimental scratch storage for non-escaping byte slices.
+func nogcRegionSlice(typ *byte, length, capacity int, token *int) unsafe.Pointer
+func nogcRegionRelease(token *int)
