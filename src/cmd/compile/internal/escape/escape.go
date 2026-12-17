@@ -359,6 +359,10 @@ func (b *batch) finish(fns []*ir.Func) {
 			}
 		}
 
+		if base.Debug.NoGCReport != 0 && n.Op() == ir.OMAKESLICE {
+			reportSlice(loc)
+		}
+
 		// If the result of a string->[]byte conversion is never mutated,
 		// then it can simply reuse the string's memory directly.
 		if base.Debug.ZeroCopy != 0 {
