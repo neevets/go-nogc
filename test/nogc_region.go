@@ -29,11 +29,11 @@ func scratch(n int) {
 //go:noinline
 func nested(n, depth int) {
 	b := make([]byte, n)
-	b[0] = byte(depth)
+	b[0], b[n-1] = byte(depth), byte(depth>>8)
 	if depth > 1 {
 		nested(n, depth-1)
 	}
-	if b[0] != byte(depth) {
+	if b[0] != byte(depth) || b[n-1] != byte(depth>>8) {
 		panic("nested activations aliased")
 	}
 }
@@ -80,17 +80,19 @@ func retained(n int) []byte {
 func checkSlots() {
 	// All slots must be reusable after each group of tests. Exhaustion
 	// must immediately use makeslice without waiting for another caller.
-	if testing.AllocsPerRun(10, func() { nested(1500, 16) }) != 0 {
-		panic("lost a region")
-	}
-	if testing.AllocsPerRun(10, func() { nested(1500, 17) }) != 1 {
-		panic("missing exhaustion fallback")
+	for _, c := range []struct{ size, slots int }{{1500, 512}, {2048, 512}, {2049, 16}, {65536, 16}} {
+		if testing.AllocsPerRun(10, func() { nested(c.size, c.slots) }) != 0 {
+			panic("lost a region")
+		}
+		if testing.AllocsPerRun(10, func() { nested(c.size, c.slots+1) }) != 1 {
+			panic("missing exhaustion fallback")
+		}
 	}
 }
 
 func main() {
 	keep := retained(1500)
-	for _, n := range []int{0, 1, 32, 33, 1500, 65536, 65537} {
+	for _, n := range []int{0, 1, 32, 33, 1500, 2048, 2049, 65536, 65537} {
 		want := 0.0
 		if n > 65536 {
 			want = 1

@@ -42,6 +42,61 @@ func TestNoGCRegionConcurrent(t *testing.T) {
 	}
 }
 
+//go:noinline
+func mixedRegion(sizes []int, tag byte, ready chan<- struct{}, resume []chan struct{}) bool {
+	ok := true
+	for step, n := range sizes {
+		b := make([]byte, n)
+		for i := range b {
+			if b[i] != 0 {
+				ok = false
+			}
+			b[i] = tag
+		}
+		ready <- struct{}{}
+		<-resume[step]
+		for _, v := range b {
+			if v != tag {
+				ok = false
+			}
+		}
+	}
+	return ok
+}
+
+func TestNoGCRegionMixedSizes(t *testing.T) {
+	// Force small-to-large transitions while other parts of the same
+	// block may still be in use. Check all bytes, including boundaries.
+	const workers = 48
+	sizes := []int{2048, 2049, 65536, 65537, 1500, 33}
+	ready := make(chan struct{}, workers)
+	resume := make([]chan struct{}, len(sizes))
+	for i := range resume {
+		resume[i] = make(chan struct{})
+	}
+	done := make(chan bool, workers)
+	for i := range workers {
+		go func() {
+			path := sizes
+			if i%2 == 0 {
+				path = []int{1500, 2048, 1500, 65536, 2049, 2048}
+			}
+			done <- mixedRegion(path, byte(i+1), ready, resume)
+		}()
+	}
+	for step := range sizes {
+		for range workers {
+			<-ready
+		}
+		close(resume[step])
+	}
+	for range workers {
+		if !<-done {
+			t.Error("overlapping or stale storage across size changes")
+		}
+	}
+}
+
 // BenchmarkNoGCPressure measures allocations per batch, not per packet.
 // The barrier keeps all buffers alive together even on a single CPU.
 // Reuse the goroutines and channels to keep setup out of the counters.
