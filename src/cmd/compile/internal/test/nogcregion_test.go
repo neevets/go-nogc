@@ -6,6 +6,8 @@ package test
 
 import (
 	"runtime"
+	"strconv"
+	"sync"
 	"testing"
 )
 
@@ -37,6 +39,49 @@ func TestNoGCRegionConcurrent(t *testing.T) {
 		if !<-done {
 			t.Error("overlapping live buffers")
 		}
+	}
+}
+
+// BenchmarkNoGCPressure measures allocations per batch, not per packet.
+// The barrier keeps all buffers alive together even on a single CPU.
+// Reuse the goroutines and channels to keep setup out of the counters.
+func BenchmarkNoGCPressure(b *testing.B) {
+	for _, workers := range []int{8, 16, 17, 32, 48} {
+		b.Run(strconv.Itoa(workers), func(b *testing.B) {
+			start := make(chan struct{})
+			ready := make(chan bool, workers)
+			resume := make(chan struct{})
+			done := make(chan bool, workers)
+			var wg sync.WaitGroup
+			for i := range workers {
+				wg.Go(func() {
+					for range start {
+						done <- holdRegion(1500, byte(i+1), ready, resume)
+					}
+				})
+			}
+			defer func() {
+				close(start)
+				wg.Wait()
+			}()
+			b.ReportAllocs()
+			for b.Loop() {
+				for range workers {
+					start <- struct{}{}
+				}
+				for range workers {
+					<-ready
+				}
+				for range workers {
+					resume <- struct{}{}
+				}
+				for range workers {
+					if !<-done {
+						b.Fatal("overlapping live buffers")
+					}
+				}
+			}
+		})
 	}
 }
 

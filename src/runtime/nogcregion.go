@@ -5,6 +5,7 @@
 package runtime
 
 import (
+	"internal/cpu"
 	"internal/runtime/atomic"
 	"unsafe"
 )
@@ -18,7 +19,12 @@ const (
 	nogcRegionBytes = 64 << 10
 )
 
-var nogcRegionBusy [nogcRegionCount]atomic.Uint32
+// Keep independent ownership flags off the same cache line.
+var nogcRegionBusy [nogcRegionCount]struct {
+	busy atomic.Uint32
+	_    cpu.CacheLinePad
+}
+
 var nogcRegionData [nogcRegionCount][nogcRegionBytes / 8]uint64
 
 // nogcRegionSlice replaces only the slow path of a non-escaping make
@@ -32,8 +38,12 @@ func nogcRegionSlice(et *_type, length, capacity int, token *int) unsafe.Pointer
 		return makeslice(et, length, capacity)
 	}
 	if *token == 0 {
-		for i := range nogcRegionBusy {
-			lock := &nogcRegionBusy[i]
+		// Spread the first probe across slots. The ID is only a hint.
+		// Ownership always requires a successful compare-and-swap.
+		start := int(getg().goid % nogcRegionCount)
+		for offset := range nogcRegionBusy {
+			i := (start + offset) % nogcRegionCount
+			lock := &nogcRegionBusy[i].busy
 			if lock.Load() == 0 && lock.CompareAndSwap(0, 1) {
 				if raceenabled {
 					raceacquire(unsafe.Pointer(lock))
@@ -58,7 +68,7 @@ func nogcRegionRelease(token *int) {
 	if *token == 0 {
 		return
 	}
-	lock := &nogcRegionBusy[*token-1]
+	lock := &nogcRegionBusy[*token-1].busy
 	*token = 0
 	if raceenabled {
 		racerelease(unsafe.Pointer(lock))
