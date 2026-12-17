@@ -483,6 +483,16 @@ func walkMakeSlice(n *ir.MakeExpr, init *ir.Nodes) ir.Node {
 		//     slice = makeslice(elemType, len, cap)
 		// }
 		maxStackSize := int64(base.Debug.VariableMakeThreshold)
+		var bound int64
+		if byteSliceBounds != nil {
+			bound = byteSliceBounds[n]
+		}
+		if bound > 0 {
+			maxStackSize = bound
+			if base.Debug.NoGCReport != 0 {
+				base.WarnfAt(n.Pos(), "nogc: %s: bounded stack buffer: %d bytes", ir.FuncName(ir.CurFunc), bound)
+			}
+		}
 		K := maxStackSize / t.Elem().Size() // rounds down
 		if K > 0 {                          // skip if elem size is too big.
 			nif := ir.NewIfStmt(base.Pos, ir.NewBinaryExpr(base.Pos, ir.OLE, typecheck.Conv(cap, types.Types[types.TUINT64]), ir.NewInt(base.Pos, K)), nil, nil)
@@ -510,12 +520,21 @@ func walkMakeSlice(n *ir.MakeExpr, init *ir.Nodes) ir.Node {
 				{Sym: field, Type: t},
 			})
 			t.SetNoalg(true)
-			store := typecheck.TempAt(base.Pos, ir.CurFunc, t)            // var store struct{_ uintptr[0]; arr [K]E}
-			nif.Body.Append(ir.NewAssignStmt(base.Pos, store, nil))       // store = {} (zero it)
+			store := typecheck.TempAt(base.Pos, ir.CurFunc, t) // var store struct{_ uintptr[0]; arr [K]E}
+			if bound == 0 {
+				nif.Body.Append(ir.NewAssignStmt(base.Pos, store, nil)) // zero the whole stack temporary
+			}
 			arr := ir.NewSelectorExpr(base.Pos, ir.ODOT, store, field)    // arr = store.arr
 			s := ir.NewSliceExpr(base.Pos, ir.OSLICE, arr, nil, len, cap) // store.arr[:len:cap]
 			nif.Body.Append(ir.NewAssignStmt(base.Pos, slice, s))         // slice = store.arr[:len:cap]
 
+			if bound > 0 {
+				// For byte buffers, zero only the requested capacity. The
+				// rest of the temporary is pointer-free and unreachable.
+				// Clearing just len would expose old bytes on reslicing.
+				all := ir.NewSliceExpr(base.Pos, ir.OSLICE, slice, nil, cap, nil)
+				nif.Body.Append(ir.NewUnaryExpr(base.Pos, ir.OCLEAR, all))
+			}
 			appendWalkStmt(init, typecheck.Stmt(nif))
 
 			// Put makeslice call below in the else branch.

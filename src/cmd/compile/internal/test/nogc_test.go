@@ -79,3 +79,63 @@ func BenchmarkNoGCPacket(b *testing.B) {
 		})
 	}
 }
+
+//go:noinline
+func checkZeroedCapacity(n int) bool {
+	type buffer []byte
+	for range 3 {
+		b := make(buffer, 0, n&2047)
+		if b == nil || len(b) != 0 || cap(b) != n {
+			return false
+		}
+		all := b[:cap(b)]
+		for i, v := range all {
+			if v != 0 {
+				return false
+			}
+			all[i] = 0xff
+		}
+	}
+	return true
+}
+
+func TestNoGCZeroedCapacity(t *testing.T) {
+	for n := range 2048 {
+		if !checkZeroedCapacity(n) {
+			t.Fatalf("incorrect length, capacity or zeroing at n=%d", n)
+		}
+	}
+}
+
+//go:noinline
+func limitedPacket(n, c int) (length, capacity int, panicked bool) {
+	defer func() { panicked = recover() != nil }()
+	b := make([]byte, n, min(c, 1500))
+	return len(b), cap(b), false
+}
+
+func TestNoGCLimits(t *testing.T) {
+	for _, n := range []int{-1, 0, 1, 32, 33, 1499, 1500, 1501} {
+		for _, c := range []int{-1, 0, 32, 33, 1500, 2000} {
+			want := min(c, 1500)
+			l, k, panicked := limitedPacket(n, c)
+			if panicked != (n < 0 || n > want) || !panicked && (l != n || k != want) {
+				t.Fatalf("n=%d c=%d: len=%d cap=%d panic=%v", n, c, l, k, panicked)
+			}
+		}
+	}
+}
+
+//go:noinline
+func packetSize(calls *int) uint8 {
+	*calls++
+	return 255
+}
+
+func TestNoGCSizeEffects(t *testing.T) {
+	var calls int
+	b := make([]byte, packetSize(&calls))
+	if calls != 1 || len(b) != 255 || cap(b) != 255 || b[254] != 0 {
+		t.Fatalf("calls=%d len=%d cap=%d", calls, len(b), cap(b))
+	}
+}

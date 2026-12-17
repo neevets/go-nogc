@@ -27,7 +27,11 @@ func Walk(fn *ir.Func) {
 	// (At some point, it might be worthwhile to have a walkState structure
 	// that gets passed everywhere where things like this can go.)
 	analyzePreWalk(fn)
-	defer func() { staticValues = nil; shapeConvSources = nil }()
+	defer func() {
+		staticValues = nil
+		shapeConvSources = nil
+		byteSliceBounds = nil
+	}()
 
 	errorsBefore := base.Errors()
 	order(fn)
@@ -455,7 +459,7 @@ var staticValues map[ir.Node]ir.Node
 // static value, if any.
 var shapeConvSources map[*ir.Name]*types.Type
 
-// analyzePreWalk populates staticValues and shapeConvSources using a
+// analyzePreWalk populates the per-function analysis caches using a
 // single AST traversal. We can't use an ir.ReassignOracle or
 // ir.StaticValue in the middle of walk because they don't currently
 // handle transformed assignments (e.g., will complain about
@@ -465,8 +469,16 @@ func analyzePreWalk(fn *ir.Func) {
 	ro.Init(fn)
 	sv := make(map[ir.Node]ir.Node)
 	scs := make(map[*ir.Name]*types.Type)
+	var budget int64
+	if base.Debug.NoGCStack != 0 && !base.Flag.CompilingRuntime && fn.Pragma&ir.Nosplit == 0 && base.Flag.N == 0 {
+		budget = min(4096, ir.MaxImplicitStackVarSize)
+	}
 	ir.Visit(fn, func(n ir.Node) {
 		switch n.Op() {
+		case ir.OMAKESLICE:
+			if budget > 0 {
+				budget -= planByteSlice(n.(*ir.MakeExpr), ro, budget)
+			}
 		case ir.OCONVIFACE:
 			x := n.(*ir.ConvExpr).X
 			v := ro.StaticValue(x)
