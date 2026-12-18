@@ -1,9 +1,10 @@
 # go-nogc
 
-Experimental fork of Go 1.27.5. This branch adds allocation diagnostics,
-stack buffers for bounded byte slices and automatic reuse of dynamic local
-buffers. **The runtime still uses the Go garbage collector.** All three
-compiler options are disabled by default.
+Experimental fork of Go 1.27.5. Local byte slices can use stack storage,
+a fixed pool or Linux/amd64 OS mappings with automatic cleanup. The compiler
+can report and reject potential Go heap allocations at byte slice make sites.
+All options are off by default. **The runtime still starts the Go garbage
+collector.**
 
 [Build the fork, run the tests and reproduce the measurements](doc/nogc.md)
 
