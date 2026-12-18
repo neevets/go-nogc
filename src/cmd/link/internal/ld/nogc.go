@@ -8,6 +8,7 @@ import (
 	"cmd/internal/objabi"
 	"cmd/link/internal/loader"
 	"internal/abi"
+	"internal/buildcfg"
 	"slices"
 	"strings"
 )
@@ -162,4 +163,28 @@ func winConsoleCall(ldr *loader.Loader, s loader.Sym, index int) bool {
 		return imported == "runtime._GetStdHandle" || imported == "runtime._WriteFile"
 	}
 	return false
+}
+
+// checkProcessHeap is independent of the standalone allowlist. It must
+// reject an ordinary runtime linked with barriers disabled and the reverse
+// mismatch caused by passing a goexperiment build tag by hand.
+func (d *deadcodePass) checkProcessHeap() {
+	live := func(name string) bool {
+		s := d.ldr.Lookup("runtime."+name, abiInternalVer)
+		return s != 0 && d.ldr.AttrReachable(s)
+	}
+	if live("initProcessHeap") != buildcfg.Experiment.ProcessHeap {
+		Exitf("processheap: runtime and linker experiment mismatch")
+	}
+	if !buildcfg.Experiment.ProcessHeap {
+		return
+	}
+	if d.ctxt.BuildMode != BuildModeExe || !d.ctxt.IsInternal() || iscgo || d.dynlink {
+		Exitf("processheap: require an internally linked executable without cgo")
+	}
+	for _, name := range []string{"gcenable", "forcegchelper", "gcBgMarkStartWorkers", "gcBgMarkWorker", "gcMarkDone", "gcMarkTermination", "bgsweep", "sweepone"} {
+		if live(name) {
+			Exitf("processheap: collector entry point runtime.%s reachable", name)
+		}
+	}
 }

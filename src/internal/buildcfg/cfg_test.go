@@ -193,3 +193,21 @@ func TestNoGCExperiment(t *testing.T) {
 		}
 	}
 }
+
+func TestProcessHeapExperiment(t *testing.T) {
+	f, err := ParseGOEXPERIMENT("linux", "amd64", "processheap")
+	if err != nil || !f.ProcessHeap || f.NoGC || f.String() != "processheap" {
+		t.Fatalf("processheap not isolated in cache key: %v, %v", f, err)
+	}
+	for _, name := range []string{"", "none", "processheap,noprocessheap", "processheap,none", "nogc"} {
+		f, err := ParseGOEXPERIMENT("linux", "amd64", name)
+		if err != nil || f.ProcessHeap {
+			t.Fatalf("unexpected processheap settings for %q: %v, %v", name, f, err)
+		}
+	}
+	for _, tt := range [][3]string{{"linux", "amd64", "processheap,nogc"}, {"linux", "amd64", "nogc,processheap"}, {"windows", "amd64", "processheap"}, {"linux", "arm64", "processheap"}} {
+		if _, err := ParseGOEXPERIMENT(tt[0], tt[1], tt[2]); err == nil {
+			t.Errorf("accepted incompatible configuration %v", tt)
+		}
+	}
+}

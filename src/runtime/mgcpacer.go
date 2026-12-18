@@ -1348,6 +1348,9 @@ func (c *gcControllerState) setGCPercent(in int32) int32 {
 
 //go:linkname setGCPercent runtime/debug.setGCPercent
 func setGCPercent(in int32) (out int32) {
+	if goexperiment.ProcessHeap {
+		return -1
+	}
 	// Run on the system stack since we grab the heap lock.
 	systemstack(func() {
 		lock(&mheap_.lock)
@@ -1395,6 +1398,9 @@ func (c *gcControllerState) setMemoryLimit(in int64) int64 {
 
 //go:linkname setMemoryLimit runtime/debug.setMemoryLimit
 func setMemoryLimit(in int64) (out int64) {
+	if goexperiment.ProcessHeap {
+		return math.MaxInt64
+	}
 	// Run on the system stack since we grab the heap lock.
 	systemstack(func() {
 		lock(&mheap_.lock)

@@ -176,6 +176,15 @@ func heapObjectsCanMove() bool {
 	return false
 }
 
+// This call also lets the linker check the target against the runtime.
+// Heap accounting is still needed for allocations and ReadMemStats.
+// Neither environment variables nor debug APIs can start a GC cycle.
+//
+//go:noinline
+func initProcessHeap() {
+	gcController.init(-1, 1<<63-1)
+}
+
 func gcinit() {
 	if unsafe.Sizeof(workbuf{}) != _WorkbufSize {
 		throw("size of Workbuf is suboptimal")
@@ -186,7 +195,11 @@ func gcinit() {
 	// Initialize GC pacer state.
 	// Use the environment variable GOGC for the initial gcPercent value.
 	// Use the environment variable GOMEMLIMIT for the initial memoryLimit value.
-	gcController.init(readGOGC(), readGOMEMLIMIT())
+	if goexperiment.ProcessHeap {
+		initProcessHeap()
+	} else {
+		gcController.init(readGOGC(), readGOMEMLIMIT())
+	}
 
 	// Set up the cleanup block ptr mask.
 	for i := range cleanupBlockPtrMask {
@@ -520,6 +533,10 @@ type workType struct {
 // garbage collection is complete. It may also block the entire
 // program.
 func GC() {
+	// Waiting for a nonexistent cycle would deadlock callers.
+	if goexperiment.ProcessHeap {
+		return
+	}
 	// We consider a cycle to be: sweep termination, mark, mark
 	// termination, and sweep. This function shouldn't return
 	// until a full cycle has been completed, from beginning to
@@ -704,7 +721,7 @@ const (
 // that the exit condition for the _GCoff phase has been met. The exit
 // condition should be tested when allocating.
 func (t gcTrigger) test() bool {
-	if !memstats.enablegc || panicking.Load() != 0 || gcphase != _GCoff {
+	if goexperiment.ProcessHeap || !memstats.enablegc || panicking.Load() != 0 || gcphase != _GCoff {
 		return false
 	}
 	switch t.kind {
@@ -731,6 +748,9 @@ func (t gcTrigger) test() bool {
 // This may return without performing this transition in some cases,
 // such as when called on a system stack or with locks held.
 func gcStart(trigger gcTrigger) {
+	if goexperiment.ProcessHeap {
+		return
+	}
 	// Since this is called from malloc and malloc is called in
 	// the guts of a number of libraries that might be holding
 	// locks, don't attempt to start GC in non-preemptible or

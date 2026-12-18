@@ -218,11 +218,12 @@ func ParseFlags() {
 		Flag.CompilingRuntime = true
 	}
 
-	// The nogc linker accepts only the standalone runtime, which has
-	// neither a moving stack nor a concurrent collector. This applies to
-	// all packages in the target, even with an explicit -wb=true.
-	if buildcfg.Experiment.NoGC {
+	// Neither target can enter concurrent marking. ProcessHeap still
+	// needs the ordinary stack maps, growing stacks and defer lowering.
+	if buildcfg.Experiment.NoGC || buildcfg.Experiment.ProcessHeap {
 		Flag.WB = false
+	}
+	if buildcfg.Experiment.NoGC {
 		// Standalone stacks unwind linked records, including the worker trampoline.
 		Debug.NoOpenDefer = 1
 	}

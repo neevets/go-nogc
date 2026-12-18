@@ -497,6 +497,9 @@ func gcScanCleanup(spc *specialCleanup, gcw *gcWork) {
 //
 // This must be called with preemption enabled.
 func gcAssistAlloc(gp *g) {
+	if goexperiment.ProcessHeap {
+		return
+	}
 	// Don't assist in non-preemptible contexts. These are
 	// generally fragile and won't allow the assist to block.
 	if getg() == gp.m.g0 {

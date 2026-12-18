@@ -58,6 +58,10 @@ type Flags struct {
 	// NoGC selects the bounded-stack amd64 target on Linux or Windows.
 	NoGC bool
 
+	// ProcessHeap retains ordinary heap allocations for the lifetime of a
+	// short-lived Linux/amd64 process. It keeps the standard scheduler.
+	ProcessHeap bool
+
 	FieldTrack        bool
 	PreemptibleLoops  bool
 	StaticLockRanking bool

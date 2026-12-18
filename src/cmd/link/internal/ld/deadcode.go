@@ -481,6 +481,7 @@ func deadcode(ctxt *Link) {
 	if *flagPruneWeakMap {
 		d.mapinitcleanup()
 	}
+	d.checkProcessHeap()
 	if buildcfg.Experiment.NoGC {
 		d.checkStandalone()
 	}

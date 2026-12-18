@@ -221,7 +221,9 @@ func main() {
 		}
 	}()
 
-	gcenable()
+	if !goexperiment.ProcessHeap {
+		gcenable()
+	}
 	defaultGOMAXPROCSUpdateEnable() // don't STW before runtime initialized.
 
 	// If we encountered a removed GODEBUG during startup we can panic now.
@@ -379,7 +381,9 @@ func runExitHooks(code int) {
 
 // start forcegc helper goroutine
 func init() {
-	go forcegchelper()
+	if !goexperiment.ProcessHeap {
+		go forcegchelper()
+	}
 }
 
 func forcegchelper() {
