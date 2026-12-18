@@ -57,6 +57,17 @@ func BuildInit(ld *modload.Loader) {
 	buildInitStarted = true
 	base.AtExit(closeBuilders)
 
+	// The runtime, assembler and linker must agree on the entry ABI.
+	// A user-supplied build tag would select only the Go half of it.
+	if cfg.Experiment != nil {
+		if !cfg.Experiment.NoGC && slices.Contains(cfg.BuildContext.BuildTags, "goexperiment.nogc") {
+			base.Fatalf("go: use GOEXPERIMENT=nogc instead of -tags=goexperiment.nogc")
+		}
+		if cfg.Experiment.NoGC && (cfg.BuildRace || cfg.BuildMSan || cfg.BuildASan || cfg.BuildCover) {
+			base.Fatalf("go: nogc: runtime instrumentation is unsupported")
+		}
+	}
+
 	modload.Init(ld)
 	instrumentInit()
 	buildModeInit()

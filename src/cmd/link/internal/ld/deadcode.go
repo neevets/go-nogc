@@ -39,7 +39,7 @@ func (d *deadcodePass) init() {
 	d.ldr.InitReachable()
 	d.ifaceMethod = make(map[methodsig]bool)
 	d.genericIfaceMethod = make(map[string]bool)
-	if buildcfg.Experiment.FieldTrack {
+	if buildcfg.Experiment.FieldTrack || buildcfg.Experiment.NoGC {
 		d.ldr.Reachparent = make([]loader.Sym, d.ldr.NSym())
 	}
 	d.dynlink = d.ctxt.DynlinkingGo()
@@ -365,7 +365,7 @@ func (d *deadcodePass) mark(symIdx, parent loader.Sym) {
 	if symIdx != 0 && !d.ldr.AttrReachable(symIdx) {
 		d.wq.push(symIdx)
 		d.ldr.SetAttrReachable(symIdx, true)
-		if buildcfg.Experiment.FieldTrack && d.ldr.Reachparent[symIdx] == 0 {
+		if d.ldr.Reachparent != nil && d.ldr.Reachparent[symIdx] == 0 {
 			d.ldr.Reachparent[symIdx] = parent
 		}
 		if *flagDumpDep {
@@ -480,6 +480,9 @@ func deadcode(ctxt *Link) {
 	}
 	if *flagPruneWeakMap {
 		d.mapinitcleanup()
+	}
+	if buildcfg.Experiment.NoGC {
+		d.checkStandalone()
 	}
 }
 

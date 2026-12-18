@@ -677,7 +677,7 @@ func popDefer(gp *g) {
 func nogcRunDefers(sp uintptr) {
 	gp := getg()
 	for d := gp._defer; d != nil && (sp == 0 || d.sp == sp); d = gp._defer {
-		*(*uintptr)(unsafe.Pointer(&gp._defer)) = uintptr(unsafe.Pointer(d.link))
+		gp._defer = d.link
 		d.fn()
 	}
 }

@@ -7,6 +7,7 @@ package walk
 import (
 	"fmt"
 	"internal/abi"
+	"internal/buildcfg"
 
 	"cmd/compile/internal/base"
 	"cmd/compile/internal/ir"
@@ -36,6 +37,9 @@ func Walk(fn *ir.Func) {
 		byteRegionCleanup = nil
 	}()
 
+	if buildcfg.Experiment.NoGC && base.Debug.NoGCStrict == 2 {
+		checkStandalone(fn)
+	}
 	if base.Debug.NoGCRegion != 0 {
 		planByteRegions(fn)
 	}

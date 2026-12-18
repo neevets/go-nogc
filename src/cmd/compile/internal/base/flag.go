@@ -218,10 +218,17 @@ func ParseFlags() {
 		Flag.CompilingRuntime = true
 	}
 
+	// The nogc linker accepts only the standalone runtime, which has
+	// neither a moving stack nor a concurrent collector. This applies to
+	// all packages in the target, even with an explicit -wb=true.
+	if buildcfg.Experiment.NoGC {
+		Flag.WB = false
+	}
+
 	// Do not impose the application subset on the runtime or its
 	// internal support packages. The linker will independently check the
 	// reachable subset, including standard library code.
-	if buildcfg.Experiment.NoGC && !Flag.Std {
+	if buildcfg.Experiment.NoGC && (!Flag.Std || Ctxt.Pkgpath == "main") {
 		Debug.NoGCStack, Debug.NoGCRegion, Debug.NoGCStrict = 1, 2, 2
 		// The single fixed stack uses a linked list of stack defer records.
 		Debug.NoOpenDefer = 1
