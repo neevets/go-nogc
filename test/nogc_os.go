@@ -80,12 +80,21 @@ func invalid(n, c int) (reason string) {
 
 func main() {
 	for _, c := range []struct{ n, depth int }{{1500, 513}, {65536, 17}, {65537, 9}, {131073, 2}} {
-		if testing.AllocsPerRun(10, func() { recurse(c.n, c.depth) }) != 0 {
+		// Measure a whole batch to detect even one unexpected allocation.
+		if testing.AllocsPerRun(1, func() {
+			for range 10 {
+				recurse(c.n, c.depth)
+			}
+		}) != 0 {
 			panic("heap fallback")
 		}
 	}
 	sizes := []int{0, 32, 33, 64, 65, 2048, 2049, 65536, 65537, 131072, 131073, 4096, 1 << 20, 1500}
-	if testing.AllocsPerRun(25, func() { cycle(sizes) }) != 0 {
+	if testing.AllocsPerRun(1, func() {
+		for range 25 {
+			cycle(sizes)
+		}
+	}) != 0 {
 		panic("heap allocation on growth")
 	}
 	for range 24 {

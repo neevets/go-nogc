@@ -93,7 +93,13 @@ func mixed(n, depth int) {
 
 func checkSlots() {
 	// Occupy every small chunk, then every whole block at the same time.
-	if testing.AllocsPerRun(25, func() { mixed(1500, 256) }) != 0 {
+	// Count the whole batch as one run so integer averaging cannot
+	// hide a single unexpected allocation.
+	if testing.AllocsPerRun(1, func() {
+		for range 25 {
+			mixed(1500, 256)
+		}
+	}) != 0 {
 		panic("small buffers fragmented whole blocks")
 	}
 	// All slots must be reusable after each group of tests. Exhaustion

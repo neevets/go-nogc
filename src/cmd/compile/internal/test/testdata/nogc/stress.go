@@ -73,7 +73,7 @@ func main() {
 		check(i & 2047)
 	}
 	runtime.GC() // Stabilize the baseline before measuring.
-	check(1500) // Grow any stacks that the baseline GC shrank.
+	check(1500)  // Grow any stacks that the baseline GC shrank.
 	runtime.ReadMemStats(&stats[0])
 	for k := 1; k < len(stats); k++ {
 		for i := range iterations {
