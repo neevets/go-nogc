@@ -9,6 +9,7 @@ import (
 	"cmd/compile/internal/ir"
 	"cmd/compile/internal/typecheck"
 	"cmd/compile/internal/types"
+	"internal/buildcfg"
 )
 
 // byteRegionTokens is scoped to Walk. Each site gets its own stack token
@@ -27,6 +28,10 @@ func planByteRegions(fn *ir.Func) {
 
 	// move2heap only recognizes stack addresses. A borrowed buffer must
 	// never reach it. Tail calls can bypass our normal exit sequence.
+	var collections map[*ir.MakeExpr]*collection
+	if buildcfg.Experiment.NoGC && base.Debug.NoGCStrict == 2 && base.Debug.NoGCRegion == 2 {
+		collections = planCollections(fn)
+	}
 	var sites []*ir.MakeExpr
 	var appends []*ir.CallExpr
 	lazy := true
@@ -40,6 +45,12 @@ func planByteRegions(fn *ir.Func) {
 			call := n.(*ir.CallExpr)
 			if call.AppendNoAlias && call.Type().Elem().IsKind(types.TUINT8) {
 				appends = append(appends, call)
+			}
+		case ir.OMAKEMAP:
+			m := n.(*ir.MakeExpr)
+			if collections[m] != nil && len(sites) < 4 {
+				sites = append(sites, m)
+				lazy = false
 			}
 		case ir.OMAKESLICE:
 			m := n.(*ir.MakeExpr)
@@ -71,6 +82,19 @@ func planByteRegions(fn *ir.Func) {
 	for _, site := range sites {
 		token := typecheck.TempAt(fn.Pos(), fn, tokenType)
 		byteRegionTokens[site] = token
+		if c := collections[site]; c != nil {
+			if site.Op() == ir.OMAKEMAP {
+				c.lowerMap(fn, token)
+			}
+			if len(c.appends) > 0 {
+				if byteAppendTokens == nil {
+					byteAppendTokens = make(map[*ir.CallExpr]*ir.Name)
+				}
+				for _, a := range c.appends {
+					byteAppendTokens[a] = token
+				}
+			}
+		}
 		prefix.Append(typecheck.Stmt(ir.NewAssignStmt(fn.Pos(), token, nil)))
 		call := typecheck.Call(fn.Pos(), typecheck.LookupRuntime(release),
 			[]ir.Node{typecheck.NodAddrAt(fn.Pos(), token)}, false)

@@ -440,8 +440,8 @@ func (n *LogicalExpr) SetOp(op Op) {
 // but *not* OMAKE (that's a pre-typechecking CallExpr).
 type MakeExpr struct {
 	miniExpr
-	// CallerOwned marks a make moved to the caller of a byte constructor.
-	// Even a literal argument here was a run-time length in the source.
+	// CallerOwned requires a region token for a transferred or growing slice.
+	// The initial capacity may be constant, even zero.
 	CallerOwned bool
 	RType       Node `mknode:"-"` // see reflectdata/helpers.go
 	Len         Node

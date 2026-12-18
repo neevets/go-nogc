@@ -317,3 +317,10 @@ func nogcRegionSlice(typ *byte, length, capacity int, token *int) unsafe.Pointer
 func nogcRegionRelease(token *int)
 func nogcRegionSliceOS(length, capacity int, state *[3]int) unsafe.Pointer
 func nogcRegionReleaseOS(state *[3]int)
+func nogcGrow(old []byte, n int, token *[3]int) []byte
+func nogcMapInit(token *[3]int, hint int)
+func nogcMapGet(token *[3]int, key uint64) (int64, bool)
+func nogcMapRead(token *[3]int, key uint64) int64
+func nogcMapStore(token *[3]int, key uint64, value int64, op int)
+func nogcMapDelete(token *[3]int, key uint64)
+func nogcMapLen(token *[3]int) int

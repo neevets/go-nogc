@@ -20,6 +20,7 @@ var nogcRegionFree [3][4]atomic.Uintptr
 // counts bytes held by the free lists alone. Reuse by one token is not
 // another acquisition. Constant guards remove all updates in normal builds.
 var nogcCounts struct {
+	grows, deletes, reused, rehashes             uint64
 	slots, releases, maps, hits, returns, unmaps uint64
 	live, peak, cached                           uintptr
 }

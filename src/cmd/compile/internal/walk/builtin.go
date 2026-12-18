@@ -73,7 +73,7 @@ func walkAppend(n *ir.CallExpr, init *ir.Nodes, dst ir.Node) ir.Node {
 
 	// General case, with no function calls left as arguments.
 	// Leave for ssagen, except that instrumentation requires the old form.
-	if !base.Flag.Cfg.Instrumenting || base.Flag.CompilingRuntime {
+	if byteAppendTokens[n] == nil && (!base.Flag.Cfg.Instrumenting || base.Flag.CompilingRuntime) {
 		return n
 	}
 
@@ -104,7 +104,7 @@ func walkAppend(n *ir.CallExpr, init *ir.Nodes, dst ir.Node) ir.Node {
 
 	// else { s = growslice(s.ptr, n, s.cap, a, T) }
 	nif.Else = []ir.Node{
-		ir.NewAssignStmt(base.Pos, s, walkGrowslice(s, nif.PtrInit(),
+		ir.NewAssignStmt(base.Pos, s, walkGrowslice(n, s, nif.PtrInit(),
 			ir.NewUnaryExpr(base.Pos, ir.OSPTR, s),
 			newLen,
 			ir.NewUnaryExpr(base.Pos, ir.OCAP, s),
@@ -128,7 +128,10 @@ func walkAppend(n *ir.CallExpr, init *ir.Nodes, dst ir.Node) ir.Node {
 }
 
 // growslice(ptr *T, newLen, oldCap, num int, <type>) (ret []T)
-func walkGrowslice(slice *ir.Name, init *ir.Nodes, oldPtr, newLen, oldCap, num ir.Node) *ir.CallExpr {
+func walkGrowslice(appendCall *ir.CallExpr, slice *ir.Name, init *ir.Nodes, oldPtr, newLen, oldCap, num ir.Node) *ir.CallExpr {
+	if token := byteAppendTokens[appendCall]; token != nil {
+		return mkcall("nogcGrow", slice.Type(), init, slice, newLen, typecheck.NodAddr(token))
+	}
 	elemtype := slice.Type().Elem()
 	fn := typecheck.LookupRuntime("growslice", elemtype, elemtype)
 	elemtypeptr := reflectdata.TypePtrAt(base.Pos, elemtype)

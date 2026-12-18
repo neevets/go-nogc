@@ -30,6 +30,9 @@ func nogcFinish() {
 			}
 		}
 	}
+	if s.grows|s.deletes|s.reused|s.rehashes != 0 {
+		print("collections grows=", s.grows, " deletes=", s.deletes, " reused=", s.reused, " rehashes=", s.rehashes, "\n")
+	}
 	print("nogcstats slots=", s.slots, " releases=", s.releases, " mmap=", s.maps,
 		" hits=", s.hits, " returns=", s.returns, " munmap=", s.unmaps,
 		" peak=", s.peak, " live=", s.live, " cached=", s.cached, "\n")

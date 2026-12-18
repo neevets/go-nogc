@@ -34,6 +34,20 @@ func byteConstructorFor(fn *ir.Func) *byteConstructor {
 		return nil
 	}
 	slot := &ret.Results[0]
+	resultType := t.Result(0).Type
+	// The single-field holder carries the view. Its owner token remains
+	// in the caller, outside the Go-visible struct and its copies.
+	if lit, ok := (*slot).(*ir.CompLitExpr); ok && lit.Op() == ir.OSTRUCTLIT {
+		if len(lit.List) != 1 || len(lit.Init()) != 0 || !resultType.IsStruct() || resultType.NumFields() != 1 {
+			return nil
+		}
+		field, ok := lit.List[0].(*ir.StructKeyExpr)
+		if !ok {
+			return nil
+		}
+		resultType = field.Field.Type
+		slot = &field.Value
+	}
 	if view, ok := (*slot).(*ir.SliceExpr); ok {
 		if len(view.Init()) != 0 {
 			return nil
@@ -76,7 +90,7 @@ func byteConstructorFor(fn *ir.Func) *byteConstructor {
 	}
 	m, ok := (*slot).(*ir.MakeExpr)
 	if !ok || m.Op() != ir.OMAKESLICE || m.Len != t.Param(0).Nname || m.Cap != nil ||
-		len(m.Init()) != 0 || !types.Identical(m.Type().Elem(), types.ByteType) || !types.Identical(m.Type(), t.Result(0).Type) {
+		len(m.Init()) != 0 || !types.Identical(m.Type().Elem(), types.ByteType) || !types.Identical(m.Type(), resultType) {
 		return nil
 	}
 	// Do not drop any hidden uses of the length or side effects.

@@ -34,6 +34,7 @@ func Walk(fn *ir.Func) {
 		shapeConvSources = nil
 		byteSliceBounds = nil
 		byteRegionTokens = nil
+		byteAppendTokens = nil
 		byteRegionCleanup = nil
 	}()
 

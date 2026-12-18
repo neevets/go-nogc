@@ -235,6 +235,40 @@ func main() { escaped = &create(1500)[0] }'
 reject 'nogcstrict: main: possible heap backing' 'func create(n int) []byte { return make([]byte, n) }
 func main() { var x []byte; for i := range 3 { y := create(i+1); if i != 0 { println(x[0]) }; x = y } }'
 
+# A growing slice and a map have independent tokens. Exercise pool and
+# OS growth, deletion, reuse and unwinding with both allocations live.
+for sample in standalone/collections limiter/main; do
+    "$go" build -o "$tmp/reference" "$dir/$sample.go"
+    "$tmp/reference" >"$tmp/ref.out" 2>&1
+    for flags in '' -l; do
+        standalone build -gcflags="$flags" -o "$tmp/test" "$dir/$sample.go"
+        (ulimit -v 16384; "$tmp/test") >"$tmp/test.out" 2>&1
+        cmp "$tmp/ref.out" "$tmp/test.out"
+    done
+    standalone build -tags=nogcstats -o "$tmp/stats" "$dir/$sample.go"
+    (ulimit -v 16384; "$tmp/stats") >"$tmp/stats.out" 2>&1
+    head -1 "$tmp/stats.out" | cmp "$tmp/ref.out" -
+    grep -E '^collections grows=[1-9][0-9]* deletes=[1-9][0-9]* reused=[1-9][0-9]* rehashes=[1-9][0-9]*$' "$tmp/stats.out"
+    grep -E '^nogcstats .* live=0 cached=0$' "$tmp/stats.out"
+done
+grep -Fx '1000000 900000 100000 3526 15637535672256569824' "$tmp/ref.out"
+standalone build -tags=nogcstats -ldflags=-X=main.mode=panic -o "$tmp/test" "$dir/standalone/collections.go"
+rc=0
+"$tmp/test" >"$tmp/panic" 2>&1 || rc=$?
+test "$rc" = 2
+grep -Fx '20000 20002 111 107' "$tmp/panic"
+grep -E '^nogcstats .* live=0 cached=0$' "$tmp/panic"
+reject 'runtime.growslice' 'func main(){ b:=make([]byte,1); a:=b; for i:=range 1000 {b=append(b,byte(i))}; println(len(b),a[0]) }'
+reject 'runtime.growslice' 'type Holder struct{ b []byte }
+func create(n int) Holder{ return Holder{b:make([]byte,n)} }
+func main(){ h:=create(1); a:=h; for i:=range 1000 {h.b=append(h.b,byte(i))}; println(len(h.b),a.b[0]) }'
+reject 'nogcstrict: main: possible heap backing' 'type Holder struct{ b []byte }
+func create(n int) Holder{ return Holder{b:make([]byte,n)} }
+var escaped Holder
+func main(){ escaped=create(5000) }'
+reject 'nogc: collector, heap or write barrier reachable' 'var leak map[uint64]int64
+func main(){ m:=make(map[uint64]int64); m[1]=7; leak=m }'
+
 # User assembly cannot be certified from relocations alone.
 mkdir "$tmp/asm"
 printf 'module example.org/asm\ngo 1.27\n' >"$tmp/asm/go.mod"

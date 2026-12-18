@@ -138,7 +138,7 @@ detector cannot provide complete coverage of raw mappings.
 
 The compiler skips functions with tail calls or stack-to-heap slice
 promotion, runtime code, wrappers, `//go:nosplit`, `-N`, ASan and MSan.
-Eligible functions use regular byte-slice growth so the no-alias helper
+In ordinary Go, eligible functions use regular byte-slice growth so the no-alias helper
 cannot eagerly free borrowed storage. An `append` beyond capacity can
 still allocate. Escaping slices and returned views still use normal Go
 allocation unless rejected by a strict check.
@@ -262,6 +262,72 @@ allocations per batch. One showed 4 B/op of process-wide overhead.
 Benchmark counters round down. The deterministic nested test separately
 checks both classes without scheduling noise. Parallel benchmark time is
 wall time divided by total operations across workers. It cannot establish tail latency.
+
+## Local collections on standalone Linux/amd64
+
+With `GOEXPERIMENT=nogc` the [sliding-window limiter](../src/cmd/compile/internal/test/testdata/nogc/limiter/main.go)
+uses a ring for the last 4,096 ticks, a counter per client and a reusable
+decision buffer. One attempt arrives per tick. The fourth and subsequent
+attempts by a client in the window are denied. Denied attempts also count.
+
+```go
+type BufferHolder struct { datos []byte }
+
+func newBuffer(n int) BufferHolder {
+    return BufferHolder{datos: make([]byte, n)}
+}
+
+func example() {
+    h := newBuffer(1)
+    h.datos = append(h.datos, 7)
+    counts := make(map[uint64]int64)
+    counts[42]++
+    delete(counts, 42)
+}
+```
+
+* A direct byte constructor can return a single-field holder. The compiler
+  puts the region token in the caller's frame. Cleanup runs on function
+  return or supported panic, after user defers. It does not run at the end
+  of an inner block. The token is not part of the Go struct layout.
+* Only a proven exclusive local byte slice or holder field can use
+  `b = append(b, ...)` with region growth. Indexing, length, capacity
+  and resetting the length with `b = b[:0]` are supported. A new backing
+  receives the live prefix before the old slot or mapping is released.
+  Shared views, captured owners, copying the holder and self-append
+  prevent this optimization. The linker rejects remaining heap paths.
+  Capacity growth uses nextslicecap without Go heap class rounding.
+* The map prototype accepts local `make(map[uint64]int64)` with an
+  optional int hint. It supports reads, comma-ok lookups, writes, addition,
+  subtraction, increment, decrement, len and delete. One pointer-free
+  region contains the header, chain heads and entries. Delete clears an
+  entry and returns it to the table's free list. A full table doubles and
+  rehashes before retiring the old region. The table retains its high-water
+  capacity until cleanup. Hashing is deterministic and is unsuitable for
+  adversarial keys. Iteration, sharing, string keys and general Go maps
+  are outside this prototype.
+* The four-site limit per function includes maps, holders and growing
+  slices. These extensions do not apply to ordinary Go or Windows.
+
+```sh
+dir=src/cmd/compile/internal/test/testdata/nogc
+GOEXPERIMENT=nogc CGO_ENABLED=0 ./bin/go build -tags=nogcstats -o /tmp/limiter "$dir/limiter/main.go"
+/tmp/limiter
+sh "$dir/audit.sh" --require-no-gc
+```
+
+The million-operation trace matched normal Go, including the decision
+digest, with and without application inlining. A measured run yielded
+
+```text
+1000000 900000 100000 3526 15637535672256569824
+collections grows=29 deletes=856474 reused=856473 rehashes=8
+nogcstats slots=34 releases=34 mmap=3 hits=2 returns=4 munmap=3 peak=397312 live=0 cached=0
+```
+
+The balance counts region capacity on loan and cached mappings after the
+final drain. It does not measure total process memory. A second fixture
+forces growth through 20,000 distinct keys and checks panic cleanup.
 
 ## Next milestone
 
