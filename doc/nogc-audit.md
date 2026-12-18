@@ -6,6 +6,8 @@ collector code. The program still uses a small part of the Go runtime.
 The supported input is a single `main` package with static initialization
 and [reviewed library operations](#reviewed-standard-library-operations).
 Ordinary builds and `GOEXPERIMENT=none` retain the GC.
+The [processheap experiment](processheap.md) has a separate runtime
+contract and is excluded from the standalone audit.
 
 ## Reproduce
 
@@ -492,6 +494,51 @@ All these paths finished with zero live and cached bytes.
 pipeline sent=100000 received=100000 runs=100004 high=7
 nogcstats slots=99899 releases=99899 mmap=8 hits=100 returns=104 munmap=8 peak=1454080 live=0 cached=0
 ```
+
+## Cooperative network I/O on Linux/amd64
+
+The [worker echo example](../src/cmd/compile/internal/test/testdata/nogc/workerecho/main.go)
+uses the same bounded stacks as the channel example. It runs one handler
+per accepted TCP connection. The [dispatcher](../src/runtime/nogcnet_linux_amd64.go)
+uses level-triggered epoll on one OS thread. No payload is copied by the
+scheduler. A handler can suspend in a nested function with its buffer and
+defer records still on its own stack.
+
+```sh
+dir=src/cmd/compile/internal/test/testdata/nogc
+GOEXPERIMENT=nogc CGO_ENABLED=0 ./bin/go build -trimpath -ldflags="-s -w -buildid=" -o /tmp/workerecho "$dir/workerecho/main.go"
+/tmp/workerecho
+```
+
+The example prints a loopback port to standard error. The release build
+measured 45,180 bytes. A direct call to
+`nogcio.Serve(listener, workers, limit, timeoutMS, handler)` borrows a
+nonblocking listener. The caller closes it. Supply one to four workers,
+a connection count or zero to serve indefinitely, and a positive timeout
+in milliseconds. The compiler requires a named local function of type
+`func()`. The handler gets access to its own client through
+`nogcio.Receive` and `nogcio.Reply`. The latter may write fewer bytes than
+requested. Both return negative errno on failure and `nogcio.TimedOut`
+when the absolute deadline from acceptance expires.
+
+The dispatcher closes the accepted descriptor after the handler returns.
+An EAGAIN parks only the current stack. Generation tags distinguish
+recycled slots. Full occupancy suspends acceptance. On panic, parked
+handlers unwind on their own stacks before the dispatcher releases the
+stacks and descriptors. The listener remains usable after a finite run.
+A channel group and Serve cannot share the dispatcher concurrently.
+A blocking syscall or a handler that keeps computing without yielding
+can still stall every worker. Deadlines do not preempt application code.
+
+The [socket test](../src/cmd/compile/internal/test/testdata/nogc/workerecho/check.py)
+holds an 8 MiB response unread while three other clients complete their
+echoes. It also checks listener reuse, four timed-out clients followed by
+a successful fifth request and cancellation during a handler panic. Each
+case used three additional stacks and four buffer mappings. All seven
+mappings were released. The peak of 1,310,720 bytes excludes static
+storage. The audit checks the non-inlined and optimized executables for
+heap and collector code and counts the indirect calls in the defer runner,
+worker trampoline and checked handler.
 
 ## Limits and next checks
 

@@ -5,6 +5,11 @@ changing Go syntax. The package flags below retain the normal Go runtime.
 The separate [standalone target and binary audit](nogc-audit.md) use
 `GOEXPERIMENT=nogc` for a Linux/amd64 executable with a restricted set of imports.
 
+The [processheap experiment](processheap.md) can rebuild cmd/compile
+and run the ordinary net/http server on Linux/amd64. It keeps heap
+allocations until process exit. Use it only for short-lived work with a
+known memory budget. The two experiments are mutually exclusive.
+
 ## Build and try it
 
 The base is [Go 1.27.5](https://github.com/golang/go/commit/f5502b774a978526436e7e00b1ddcdd37467d183).
@@ -348,7 +353,9 @@ the balances on normal and panic exits. Simple byte constructors can
 [return a view](nogc-audit.md#returning-a-byte-slice-on-linuxamd64) to
 their direct caller. The [bounded channel example](nogc-audit.md#bounded-channel-ownership-on-linuxamd64)
 moves byte buffers from one producer to one to four cooperative workers
-running the same consumer on a single thread. The HTTP probe drives
-epoll separately. A server that dispatches connections to workers still
-needs a way to park and wake workers on descriptor readiness, transfer
-descriptor ownership and cancel outstanding I/O when a worker exits.
+running the same consumer on a single thread.
+The [worker echo server](nogc-audit.md#cooperative-network-io-on-linuxamd64)
+now parks individual handlers on epoll and closes their connections on
+return. The next step is to bound memory across repeated requests in real
+net/http handlers. This requires lifetime rules for request objects,
+interfaces and data retained by a transport after a handler returns.
