@@ -12,13 +12,14 @@ import (
 )
 
 // These pointer-free buffers are linked only if a package calls
-// nogcRegionSlice. Each bit in a block's mask owns a 2 KiB chunk.
-// Larger requests claim all 32 bits of an empty block at once.
+// nogcRegionSlice. Half the blocks serve 2 KiB chunks and
+// half serve whole blocks. Small requests cannot fragment large storage.
 const (
-	nogcRegionCount  = 16
-	nogcRegionBytes  = 64 << 10
-	nogcRegionChunks = 32
-	nogcChunkBytes   = nogcRegionBytes / nogcRegionChunks
+	nogcRegionPerClass = 8
+	nogcRegionCount    = 2 * nogcRegionPerClass
+	nogcRegionBytes    = 64 << 10
+	nogcRegionChunks   = 32
+	nogcChunkBytes     = nogcRegionBytes / nogcRegionChunks
 )
 
 // Keep independent ownership masks off the same cache line.
@@ -35,9 +36,12 @@ var nogcRegionData [nogcRegionCount * nogcRegionBytes / 8]uint64
 func nogcRegionAcquire(small bool) int {
 	// Spread the first probe across blocks. Ownership always requires
 	// a successful compare-and-swap. Never wait for another caller.
-	start := int(getg().goid % nogcRegionCount)
-	for offset := range nogcRegionBusy {
-		i := (start + offset) % nogcRegionCount
+	start := int(getg().goid % nogcRegionPerClass)
+	for offset := range nogcRegionPerClass {
+		i := (start + offset) % nogcRegionPerClass
+		if !small {
+			i += nogcRegionPerClass
+		}
 		mask := &nogcRegionBusy[i].mask
 		used := mask.Load()
 		if !small {
@@ -69,8 +73,8 @@ func nogcRegionSlice(et *_type, length, capacity int, token *int) unsafe.Pointer
 		return makeslice(et, length, capacity)
 	}
 	small := capacity <= nogcChunkBytes
-	if *token > 0 && !small {
-		// The same make in a loop now needs a larger backing store.
+	if *token != 0 && (*token > 0) != small {
+		// A loop may switch size classes. Return the previous slot first.
 		nogcRegionRelease(token)
 	}
 	if *token == 0 {
@@ -111,22 +115,17 @@ func nogcRegionRelease(token *int) {
 	nogcRegionBusy[chunk/nogcRegionChunks].mask.And(^(uint32(1) << (chunk % nogcRegionChunks)))
 }
 
-// Synchronize reuse of each chunk independently. A subsequent whole-block
-// owner must acquire from every previous owner in that block.
+// Each chunk or whole block has a distinct synchronization address.
 var nogcRegionSync [nogcRegionCount * nogcRegionChunks]uint64
 
 func nogcRegionRace(t int, acquire bool) {
-	count := 1
 	if t < 0 {
 		t = -t
-		count = nogcRegionChunks
 	}
-	for i := range count {
-		addr := unsafe.Pointer(&nogcRegionSync[t-1+i])
-		if acquire {
-			raceacquire(addr)
-		} else {
-			racerelease(addr)
-		}
+	addr := unsafe.Pointer(&nogcRegionSync[t-1])
+	if acquire {
+		raceacquire(addr)
+	} else {
+		racerelease(addr)
 	}
 }

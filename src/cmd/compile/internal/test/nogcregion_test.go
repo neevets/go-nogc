@@ -21,7 +21,7 @@ func holdRegion(n int, tag byte, ready chan<- bool, resume <-chan struct{}) bool
 }
 
 func TestNoGCRegionConcurrent(t *testing.T) {
-	// Keep more activations alive than there are slots and force a GC
+	// Keep multiple activations alive and force a GC
 	// while each goroutine still owns its backing array.
 	const workers = 48
 	ready := make(chan bool, workers)
@@ -65,8 +65,8 @@ func mixedRegion(sizes []int, tag byte, ready chan<- struct{}, resume []chan str
 }
 
 func TestNoGCRegionMixedSizes(t *testing.T) {
-	// Force small-to-large transitions while other parts of the same
-	// block may still be in use. Check all bytes, including boundaries.
+	// Force size-class transitions while other goroutines hold buffers.
+	// Check all bytes, including boundaries.
 	const workers = 48
 	sizes := []int{2048, 2049, 65536, 65537, 1500, 33}
 	ready := make(chan struct{}, workers)
@@ -101,8 +101,13 @@ func TestNoGCRegionMixedSizes(t *testing.T) {
 // The barrier keeps all buffers alive together even on a single CPU.
 // Reuse the goroutines and channels to keep setup out of the counters.
 func BenchmarkNoGCPressure(b *testing.B) {
-	for _, workers := range []int{8, 16, 17, 32, 48} {
-		b.Run(strconv.Itoa(workers), func(b *testing.B) {
+	for _, workload := range []struct{ small, large int }{{8, 0}, {16, 0}, {17, 0}, {32, 0}, {48, 0}, {40, 8}} {
+		workers := workload.small + workload.large
+		name := strconv.Itoa(workers)
+		if workload.large != 0 {
+			name = "mixed"
+		}
+		b.Run(name, func(b *testing.B) {
 			start := make(chan struct{})
 			ready := make(chan bool, workers)
 			resume := make(chan struct{})
@@ -110,8 +115,12 @@ func BenchmarkNoGCPressure(b *testing.B) {
 			var wg sync.WaitGroup
 			for i := range workers {
 				wg.Go(func() {
+					size := 1500
+					if i >= workload.small {
+						size = 65536
+					}
 					for range start {
-						done <- holdRegion(1500, byte(i+1), ready, resume)
+						done <- holdRegion(size, byte(i+1), ready, resume)
 					}
 				})
 			}

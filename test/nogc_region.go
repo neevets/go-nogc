@@ -77,10 +77,28 @@ func retained(n int) []byte {
 	return b[:1]
 }
 
+//go:noinline
+func mixed(n, depth int) {
+	b := make([]byte, n)
+	b[0] = byte(depth)
+	if depth > 1 {
+		mixed(n, depth-1)
+	} else {
+		nested(65536, 8)
+	}
+	if b[0] != byte(depth) {
+		panic("small and large regions overlapped")
+	}
+}
+
 func checkSlots() {
+	// Occupy every small chunk, then every whole block at the same time.
+	if testing.AllocsPerRun(25, func() { mixed(1500, 256) }) != 0 {
+		panic("small buffers fragmented whole blocks")
+	}
 	// All slots must be reusable after each group of tests. Exhaustion
 	// must immediately use makeslice without waiting for another caller.
-	for _, c := range []struct{ size, slots int }{{1500, 512}, {2048, 512}, {2049, 16}, {65536, 16}} {
+	for _, c := range []struct{ size, slots int }{{1500, 256}, {2048, 256}, {2049, 8}, {65536, 8}} {
 		if testing.AllocsPerRun(10, func() { nested(c.size, c.slots) }) != 0 {
 			panic("lost a region")
 		}
@@ -92,7 +110,7 @@ func checkSlots() {
 
 func main() {
 	keep := retained(1500)
-	for _, n := range []int{0, 1, 32, 33, 1500, 2048, 2049, 65536, 65537} {
+	for _, n := range []int{0, 1, 32, 33, 63, 64, 65, 1500, 2048, 2049, 65536, 65537} {
 		want := 0.0
 		if n > 65536 {
 			want = 1
