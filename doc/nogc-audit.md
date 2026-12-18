@@ -3,8 +3,9 @@
 `GOEXPERIMENT=nogc` builds the [packet probe](../src/cmd/compile/internal/test/testdata/nogc/packet/main.go)
 as a static executable with one thread, a fixed 1 MiB stack and no Go
 collector code. The program still uses a small part of the Go runtime.
-The supported input is a single, import-free `main` package with static
-initialization. Ordinary builds and `GOEXPERIMENT=none` retain the GC.
+The supported input is a single `main` package with static initialization
+and [reviewed library operations](#reviewed-standard-library-operations).
+Ordinary builds and `GOEXPERIMENT=none` retain the GC.
 
 ## Reproduce
 
@@ -206,7 +207,8 @@ three-word token from the start, including when the constructor panics.
 the caller's cleanup before any user defer that can see the returned view.
 
 This first subset requires one `int` parameter, used once for the length,
-and one `[]byte` result. The body may initialize individual elements with
+and one `[]byte` result, optionally wrapped in a single-field struct.
+The body may initialize individual elements with
 constant indices and values and return the buffer or a constant-bound
 view. A direct `return make([]byte, n)` also works. Functions used as
 values, additional aliases, nested forwarding and surviving loop aliases
@@ -224,9 +226,80 @@ The constructor disassembly contains no regional allocation, slice copy
 or cleanup call. A [leaking constructor](../src/cmd/compile/internal/test/testdata/nogc/standalone/owner_escape.go)
 and caller-side escapes must fail to compile.
 
+## Reviewed standard library operations
+
+The Linux/amd64 standalone application can use the following operations
+from the actual standard library sources. These packages also contain
+code that requires initialization, allocation or runtime services.
+Admission is per object, even for calls that would be inlined away.
+
+| Package | Reviewed operations | Example outside this subset |
+| --- | --- | --- |
+| `bytes` | `Equal`, `HasPrefix`, `HasSuffix`, `CutPrefix`, `CutSuffix` | Buffer growth, error globals |
+| `strings` | `HasPrefix`, `HasSuffix`, `CutPrefix`, `CutSuffix` | `Clone` and builders |
+| `encoding/binary` | `BigEndian` and `LittleEndian` with `Uint16/32/64` and `PutUint16/32/64` | Reflection, interfaces and appending writes |
+| `math` | `Abs`, `Float64bits`, `Float64frombits`, `Signbit`, `IsInf`, `IsNaN` | Functions using CPU dispatch state |
+| `unicode/utf8` | `RuneStart`, `RuneLen`, `ValidRune` | Decoding with lookup tables |
+| `strconv` | `FormatBool`, which returns one of two constant strings | Allocating integer formats and parsing error paths |
+
+Constants from these packages are also accepted. Prefix and suffix cuts
+return views of the input. They confer no extra lifetime on its storage.
+
+1. The [importer](../src/cmd/compile/internal/noder/import.go) admits only
+   these six paths for the standalone Linux main package. The
+   [object check](../src/cmd/compile/internal/noder/nogc.go) uses resolved
+   types before inlining, so aliases and dot imports cannot bypass the
+   [shared list](../src/cmd/internal/objabi/nogc.go). Blank imports fail.
+2. These operations need no dynamic initialization or mutable state.
+   The [init task builder](../src/cmd/compile/internal/pkginit/init.go)
+   omits only main's dependency edges to the reviewed packages. Their
+   full init graphs are not run. This deliberately limits the standalone
+   language subset. User initialization tasks remain visible and are
+   rejected by the linker. Ordinary builds keep the full init graph.
+3. The linker checks the remaining text, indirect calls and named writable
+   package data. Only the two zero-sized byte-order markers are permitted
+   as variables from the six packages. Read-only compiler metadata can be
+   deduplicated across packages. The call graph and generated code must
+   be re-audited when updating the Go sources.
+
+The [packet example](../src/cmd/compile/internal/test/testdata/nogc/stdpacket/main.go)
+checks a frame prefix, reads a code point and a signed reading in big-endian
+order, and encodes a little-endian reply. It formats three JSON booleans
+using `strconv.FormatBool`. The built-in `print` writes the prepared pieces
+to standard error. There is no general file or console API in this subset.
+
+```sh
+dir=src/cmd/compile/internal/test/testdata/nogc
+CGO_ENABLED=0 GOEXPERIMENT=nogc ./bin/go build -trimpath -ldflags="-s -w -buildid=" -o /tmp/stdpacket "$dir/stdpacket/main.go"
+/tmp/stdpacket
+sh "$dir/audit.sh" --require-no-gc
+```
+
+```json
+{"accepted":true,"overLimit":false,"truncated":false}
+```
+
+On Linux/amd64 the stripped standalone executable measured 20,604 bytes
+and the ordinary build with identical flags measured 1,228,924 bytes.
+These are file sizes for this example. The audit compares both outputs,
+checks unstripped builds with `nm` and `objdump`, requires actual calls
+to every package with application inlining disabled, and exercises the
+[reviewed functions](../src/cmd/compile/internal/test/testdata/nogc/standalone/leaves.go).
+It also checks the [local collection example](nogc.md#local-collections-on-standalone-linuxamd64)
+for surviving heap, collector, barrier and ordinary map or growth helpers.
+
+### Remaining dependencies
+
+* `sync` needs rules for contended locks, semaphore waits, scheduler
+  interaction and ownership of shared values.
+* `io` needs reviewed concrete read and write paths. General interfaces
+  introduce indirect calls, and error values may require initialization.
+* `time` needs a clock backend and a policy for initialized data. Timers
+  and sleeps additionally depend on scheduling and wakeups.
+
 ## Limits and next checks
 
-This prototype excludes imports, dynamic initialization, cgo, goroutines,
+This prototype excludes other imports, dynamic initialization, cgo, goroutines,
 arbitrary assembly, instrumentation and unaudited indirect calls. Even
 valid import-free Go can need an unreviewed helper and fail to link.
 Fatal hardware faults, allocation failure and stack overflow exit without

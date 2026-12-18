@@ -1,0 +1,39 @@
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package objabi
+
+// NoGCImport identifies packages exposing reviewed leaf operations on
+// linux/amd64. It does not authorize running the package's init graph.
+func NoGCImport(path string) bool {
+	switch path {
+	case "math", "strconv", "unicode/utf8", "encoding/binary", "bytes", "strings":
+		return true
+	}
+	return false
+}
+
+// NoGCLeaf is shared by the type checker (before inlining) and the linker
+// (after dead code elimination). All names include the receiver, if any.
+// These operations need neither dynamic initializers nor package state.
+func NoGCLeaf(name string) bool {
+	switch name {
+	case "math.Abs", "math.Float64bits", "math.Float64frombits", "math.IsInf", "math.IsNaN", "math.Signbit",
+		"strconv.FormatBool",
+		"unicode/utf8.RuneLen", "unicode/utf8.RuneStart", "unicode/utf8.ValidRune",
+		"bytes.Equal", "bytes.HasPrefix", "bytes.HasSuffix", "bytes.CutPrefix", "bytes.CutSuffix",
+		"strings.HasPrefix", "strings.HasSuffix", "strings.CutPrefix", "strings.CutSuffix",
+		"encoding/binary.bigEndian.Uint16", "encoding/binary.bigEndian.Uint32", "encoding/binary.bigEndian.Uint64",
+		"encoding/binary.bigEndian.PutUint16", "encoding/binary.bigEndian.PutUint32", "encoding/binary.bigEndian.PutUint64",
+		"encoding/binary.littleEndian.Uint16", "encoding/binary.littleEndian.Uint32", "encoding/binary.littleEndian.Uint64",
+		"encoding/binary.littleEndian.PutUint16", "encoding/binary.littleEndian.PutUint32", "encoding/binary.littleEndian.PutUint64":
+		return true
+	}
+	return false
+}
+
+// NoGCMarker permits only the two stateless, zero-size byte-order values.
+func NoGCMarker(name string) bool {
+	return name == "encoding/binary.BigEndian" || name == "encoding/binary.LittleEndian"
+}

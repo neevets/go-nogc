@@ -54,6 +54,11 @@ func (d *deadcodePass) checkStandalone() {
 			fail(s, "collector, heap or write barrier reachable")
 		}
 		if !ldr.SymType(s).IsText() {
+			pkg := ldr.SymPkg(s)
+			if ldr.SymType(s).IsData() && objabi.NoGCImport(pkg) && strings.HasPrefix(name, pkg+".") &&
+				!(objabi.NoGCMarker(name) && ldr.SymSize(s) == 0) {
+				fail(s, "unreviewed standard library data")
+			}
 			continue
 		}
 		if ldr.SymPkg(s) == "main" {
@@ -61,6 +66,8 @@ func (d *deadcodePass) checkStandalone() {
 			if !fi.Valid() || fi.FuncFlag()&abi.FuncFlagAsm != 0 {
 				fail(s, "unaudited application assembly")
 			}
+		} else if !ctxt.IsWindows() && objabi.NoGCLeaf(name) && objabi.NoGCImport(ldr.SymPkg(s)) {
+			// Still check every relocation below.
 		} else if !standaloneText(name) && unchecked == 0 {
 			unchecked = s
 		}
@@ -92,7 +99,9 @@ func (d *deadcodePass) checkStandalone() {
 // code, including assembler helpers, must be reviewed before admission.
 func standaloneText(name string) bool {
 	switch name {
-	case "_rt0_amd64_windows", "runtime.wintls", "runtime.nogcWindowsExit",
+	case "internal/strconv.FormatBool", "internal/stringslite.HasPrefix", "internal/stringslite.HasSuffix",
+		"internal/stringslite.CutPrefix", "internal/stringslite.CutSuffix",
+		"_rt0_amd64_windows", "runtime.wintls", "runtime.nogcWindowsExit",
 		"runtime.nogcExitCode", "runtime.nogcWindowsWrite",
 		"go:textfipsstart", "go:textfipsend",
 		"_rt0_amd64_linux", "runtime.settls", "runtime.schedinit", "runtime.main",
@@ -110,7 +119,7 @@ func standaloneText(name string) bool {
 		"runtime.memclrNoHeapPointers", "runtime.memequal", "runtime.memequal64",
 		"runtime.strequal", "memeqbody",
 		"runtime.gwrite", "runtime.write1", "runtime.printlock", "runtime.printunlock",
-		"runtime.printint", "runtime.printuint", "runtime.printsp", "runtime.printstring", "runtime.printnl",
+		"runtime.printint", "runtime.printuint", "runtime.printbool", "runtime.printsp", "runtime.printstring", "runtime.printnl",
 		"internal/strconv.RuntimeFormatBase10", "internal/strconv.formatBase10":
 		return true
 	}

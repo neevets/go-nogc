@@ -3,7 +3,7 @@
 The first target is a packet handler that reuses local byte buffers without
 changing Go syntax. The package flags below retain the normal Go runtime.
 The separate [standalone target and binary audit](nogc-audit.md) use
-`GOEXPERIMENT=nogc` for an import-free Linux/amd64 executable.
+`GOEXPERIMENT=nogc` for a Linux/amd64 executable with a restricted set of imports.
 
 ## Build and try it
 
@@ -154,8 +154,10 @@ cannot tell which run-time event will happen. OS mode reports the mapping
 helper separately from ordinary heap calls.
 
 `-d=nogcstrict` rejects those heap risks in the package being compiled.
-`-d=nogcstrict=2` also rejects every explicit import for the initial
-single-package audit. These checks cover byte slice makes before lowering.
+`-d=nogcstrict=2` also rejects explicit imports except for the
+[reviewed operations](nogc-audit.md#reviewed-standard-library-operations)
+in a Linux/amd64 standalone application.
+These checks cover byte slice makes before lowering.
 They can conservatively reject dead sites. They do not certify `append`,
 maps, closures, runtime allocation, imported packages, indirect calls or
 the entire executable.

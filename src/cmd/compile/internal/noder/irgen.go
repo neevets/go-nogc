@@ -103,6 +103,11 @@ recheck:
 		base.FatalfAt(src.NoXPos, "conf.Check error: %v", err)
 	}
 
+	if standaloneLeaves() {
+		checkNoGCUses(m, pkg, info)
+		base.ExitIfErrors()
+	}
+
 	// Check for anonymous interface cycles (#56103).
 	// TODO(gri) move this code into the type checkers (types2 and go/types)
 	var f cycleFinder

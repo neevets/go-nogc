@@ -15,6 +15,7 @@ import (
 	"cmd/internal/obj"
 	"cmd/internal/objabi"
 	"cmd/internal/src"
+	"internal/buildcfg"
 )
 
 // MakeTask makes an initialization record for the package, if necessary.
@@ -29,6 +30,13 @@ func MakeTask() {
 
 	// Find imported packages with init tasks.
 	for _, pkg := range typecheck.Target.Imports {
+		// Only main has passed the pre-inline object check. Omit just
+		// its edges to reviewed leaves. Preserve all user initializers
+		// so the linker can still reject dynamic initialization.
+		if buildcfg.Experiment.NoGC && buildcfg.GOOS == "linux" && base.Debug.NoGCStrict == 2 &&
+			base.Ctxt.Pkgpath == "main" && objabi.NoGCImport(pkg.Path) {
+			continue
+		}
 		n, ok := pkg.Lookup(".inittask").Def.(*ir.Name)
 		if !ok {
 			continue

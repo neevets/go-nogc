@@ -269,6 +269,59 @@ func main(){ escaped=create(5000) }'
 reject 'nogc: collector, heap or write barrier reachable' 'var leak map[uint64]int64
 func main(){ m:=make(map[uint64]int64); m[1]=7; leak=m }'
 
+# Compare actual library calls both before and after application inlining.
+# In the second build, require out-of-line symbols from all six packages.
+noheap() {
+    "$go" tool nm "$1" >"$tmp/inspect.nm"
+    "$go" tool objdump "$1" >"$tmp/inspect.s"
+    if grep -E "$forbidden|runtime\.(growslice|makemap|mapassign|mapaccess)" "$tmp/inspect.nm" "$tmp/inspect.s" ||
+       grep -E ' [Tt] runtime\.(gc|sweep|wbBuf)' "$tmp/inspect.nm"; then
+        echo "unexpected heap or collector path in $1" >&2
+        exit 1
+    fi
+}
+for sample in standalone/leaves stdpacket/main; do
+    "$go" build -o "$tmp/reference" "$dir/$sample.go"
+    "$tmp/reference" >"$tmp/ref.out" 2>&1
+    for flags in '' -l; do
+        standalone build -gcflags="$flags" -o "$tmp/std" "$dir/$sample.go"
+        "$tmp/std" >"$tmp/std.out" 2>&1
+        cmp "$tmp/ref.out" "$tmp/std.out"
+        noheap "$tmp/std"
+    done
+    for pkg in math strconv unicode/utf8 bytes strings encoding/binary; do
+        grep -F " T $pkg." "$tmp/inspect.nm" >/dev/null
+    done
+done
+printf '%s\n' '{"accepted":true,"overLimit":false,"truncated":false}' | cmp "$tmp/ref.out" -
+for target in normal standalone; do
+    if [ "$target" = normal ]; then
+        "$go" build -trimpath -ldflags="-s -w -buildid=" -o "$tmp/$target" "$dir/stdpacket/main.go"
+    else
+        standalone build -trimpath -ldflags="-s -w -buildid=" -o "$tmp/$target" "$dir/stdpacket/main.go"
+    fi
+    "$tmp/$target" >"$tmp/actual" 2>&1
+    cmp "$tmp/ref.out" "$tmp/actual"
+    echo "stdpacket $target bytes=$(wc -c <"$tmp/$target")"
+done
+test "$(wc -c <"$tmp/standalone")" -lt 65536
+standalone build -o "$tmp/limiter" "$dir/limiter/main.go"
+noheap "$tmp/limiter"
+for pkg in sync io time; do
+    reject "nogcstrict: unaudited dependency \"$pkg\"" "import _ \"$pkg\"; func main() {}"
+done
+reject 'nogcstrict: side-effect import' 'import _ "bytes"; func main() {}'
+reject 'unaudited standard library object strconv.Itoa' 'import num "strconv"; func main(){ print(num.Itoa(123)) }'
+reject 'unaudited standard library object strings.Clone' 'import . "strings"; func main(){ print(Clone("copy")) }'
+reject 'unaudited standard library object bytes.ErrTooLarge' 'import "bytes"; func main(){ print(bytes.ErrTooLarge) }'
+reject 'unaudited standard library object encoding/binary.bigEndian.AppendUint16' 'import "encoding/binary"; func main(){ print(binary.BigEndian.AppendUint16(nil,1)) }'
+reject 'nogc: dynamic package initialization' 'import "strings"; func init(){ print(strings.HasPrefix("foo","f")) }; func main(){}'
+if "$go" tool compile -p main -d=nogcstrict=2 -o "$tmp/bad.o" "$dir/stdpacket/main.go" >"$tmp/error" 2>&1; then
+    echo "ordinary strict mode accepted standalone imports" >&2
+    exit 1
+fi
+grep -F 'nogcstrict: unaudited dependency "bytes"' "$tmp/error"
+
 # User assembly cannot be certified from relocations alone.
 mkdir "$tmp/asm"
 printf 'module example.org/asm\ngo 1.27\n' >"$tmp/asm/go.mod"
