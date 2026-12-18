@@ -32,9 +32,19 @@ def run(proc):
     address = ("127.0.0.1", int.from_bytes(header, "big"))
     total = 0
 
-    def connect():
+    def connect(*, receive_buffer=None):
         nonlocal total
-        s = socket.create_connection(address, timeout=5)
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.settimeout(5)
+            if receive_buffer is not None:
+                # Set the window before the handshake. Shrinking it after
+                # connect can stall the subsequent drain on loopback.
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, receive_buffer)
+            s.connect(address)
+        except OSError:
+            s.close()
+            raise
         total += 1
         return s
 
@@ -63,8 +73,7 @@ def run(proc):
 
         # The sixteenth client advertises a small receive window. Read
         # only the headers so the server cannot finish its 8 MiB write.
-        slow = stack.enter_context(connect())
-        slow.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
+        slow = stack.enter_context(connect(receive_buffer=65536))
         slow.sendall(b"GET /large HTTP/1.1\r\nHost: local\r\n\r\n")
         slow.shutdown(socket.SHUT_WR)
         response = stack.enter_context(http.client.HTTPResponse(slow))
