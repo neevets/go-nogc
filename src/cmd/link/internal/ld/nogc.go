@@ -41,7 +41,7 @@ func (d *deadcodePass) checkStandalone() {
 	}
 	// Check data references as well as code. Type layouts and stack maps
 	// (runtime.gcbits.*) are ordinary pointer metadata.
-	var unchecked, indirect loader.Sym
+	var unchecked, indirect, rawSyscall loader.Sym
 	for i, n := 1, ldr.NSym(); i < n; i++ {
 		s := loader.Sym(i)
 		if !ldr.AttrReachable(s) {
@@ -76,7 +76,12 @@ func (d *deadcodePass) checkStandalone() {
 		relocs := ldr.Relocs(s)
 		callback := name == "runtime.nogcRunDefers" && ldr.SymPkg(s) == "runtime"
 		for j := 0; j < relocs.Count(); j++ {
-			if relocs.At(j).Type() == objabi.R_CALLIND {
+			r := relocs.At(j)
+			if r.Sym() != 0 && ldr.SymName(r.Sym()) == "internal/runtime/syscall/linux.Syscall6" &&
+				(ldr.SymPkg(s) != "nogcio" || !objabi.NoGCLeaf(name) || !r.Type().IsDirectCall()) {
+				rawSyscall = s
+			}
+			if r.Type() == objabi.R_CALLIND {
 				if ctxt.IsWindows() && ldr.SymPkg(s) == "runtime" && winConsoleCall(ldr, s, j) {
 					continue
 				}
@@ -86,6 +91,9 @@ func (d *deadcodePass) checkStandalone() {
 				callback = false
 			}
 		}
+	}
+	if rawSyscall != 0 {
+		fail(rawSyscall, "raw syscall outside nogcio")
 	}
 	if indirect != 0 {
 		fail(indirect, "unclassified indirect call")
@@ -99,7 +107,7 @@ func (d *deadcodePass) checkStandalone() {
 // code, including assembler helpers, must be reviewed before admission.
 func standaloneText(name string) bool {
 	switch name {
-	case "internal/strconv.FormatBool", "internal/stringslite.HasPrefix", "internal/stringslite.HasSuffix",
+	case "internal/runtime/syscall/linux.Syscall6", "internal/strconv.FormatBool", "internal/stringslite.HasPrefix", "internal/stringslite.HasSuffix",
 		"internal/stringslite.CutPrefix", "internal/stringslite.CutSuffix",
 		"_rt0_amd64_windows", "runtime.wintls", "runtime.nogcWindowsExit",
 		"runtime.nogcExitCode", "runtime.nogcWindowsWrite",

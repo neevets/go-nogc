@@ -36,11 +36,12 @@ func planCollections(fn *ir.Func) map[*ir.MakeExpr]*collection {
 		}
 		c := &collection{def: as, name: x}
 		rhs := as.Y
-		if call, ok := rhs.(*ir.CallExpr); ok && call.Op() == ir.OCALLFUNC && len(call.Args) == 1 {
-			if m, ok := call.Args[0].(*ir.MakeExpr); ok && m.CallerOwned {
-				rhs = m
-				if x.Type().IsStruct() && x.Type().NumFields() == 1 {
-					c.field = x.Type().Field(0)
+		if call, ok := rhs.(*ir.CallExpr); ok && call.Op() == ir.OCALLFUNC {
+			for _, arg := range call.Args {
+				if m, ok := arg.(*ir.MakeExpr); ok && m.CallerOwned {
+					rhs = m
+					c.field = ownedByteField(x.Type())
+					break
 				}
 			}
 		}
@@ -100,7 +101,8 @@ func (c *collection) exclusive(fn *ir.Func) bool {
 			return false
 		}
 		if n == c.name && c.field != nil {
-			return !c.matches(parent)
+			s, ok := parent.(*ir.SelectorExpr)
+			return !ok || s.Op() != ir.ODOT || s.X != n || (!c.matches(s) && !s.Type().IsScalar())
 		}
 		if c.matches(n) {
 			switch p := parent.(type) {

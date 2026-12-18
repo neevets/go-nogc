@@ -8,7 +8,7 @@ package objabi
 // linux/amd64. It does not authorize running the package's init graph.
 func NoGCImport(path string) bool {
 	switch path {
-	case "math", "strconv", "unicode/utf8", "encoding/binary", "bytes", "strings":
+	case "nogcio", "math", "strconv", "unicode/utf8", "encoding/binary", "bytes", "strings":
 		return true
 	}
 	return false
@@ -19,7 +19,9 @@ func NoGCImport(path string) bool {
 // These operations need neither dynamic initializers nor package state.
 func NoGCLeaf(name string) bool {
 	switch name {
-	case "math.Abs", "math.Float64bits", "math.Float64frombits", "math.IsInf", "math.IsNaN", "math.Signbit",
+	case "nogcio.Read", "nogcio.Write", "nogcio.Send", "nogcio.Socket", "nogcio.Bind", "nogcio.Port",
+		"nogcio.Listen", "nogcio.Accept", "nogcio.Close",
+		"math.Abs", "math.Float64bits", "math.Float64frombits", "math.IsInf", "math.IsNaN", "math.Signbit",
 		"strconv.FormatBool",
 		"unicode/utf8.RuneLen", "unicode/utf8.RuneStart", "unicode/utf8.ValidRune",
 		"bytes.Equal", "bytes.HasPrefix", "bytes.HasSuffix", "bytes.CutPrefix", "bytes.CutSuffix",

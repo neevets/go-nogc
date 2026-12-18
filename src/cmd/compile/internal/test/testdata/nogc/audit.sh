@@ -322,6 +322,38 @@ if "$go" tool compile -p main -d=nogcstrict=2 -o "$tmp/bad.o" "$dir/stdpacket/ma
 fi
 grep -F 'nogcstrict: unaudited dependency "bytes"' "$tmp/error"
 
+# A constructor preserves scalar arguments around its unique owned field.
+owner="$dir/standalone/packet_owner.go"
+"$go" build -o "$tmp/ref" "$owner"
+"$tmp/ref" >"$tmp/ref.out" 2>&1
+for options in '' -l; do
+    standalone build -gcflags="$options" -o "$tmp/packet-owner" "$owner"
+    "$tmp/packet-owner" >"$tmp/got.out" 2>&1
+    cmp "$tmp/ref.out" "$tmp/got.out"
+    noheap "$tmp/packet-owner"
+done
+reject 'possible heap backing' 'type P struct { id uint32; data []byte }
+func packet(id uint32,n int) P { return P{id,make([]byte,n)} }
+var escaped P
+func main(){ escaped=packet(7,1500) }'
+reject 'possible heap backing' 'type P struct { id uint32; data,other []byte }
+//go:noinline
+func packet(id uint32,n int) P { return P{id,make([]byte,n),nil} }
+func main(){ p:=packet(7,1500); println(len(p.data)) }'
+for pkg in os net syscall; do
+    reject "nogcstrict: unaudited dependency \"$pkg\"" "import _ \"$pkg\"; func main() {}"
+done
+# Socket calls must stay in the reviewed wrappers even with inlining.
+for tags in '' nogcstats; do
+    standalone build -tags="$tags" -o "$tmp/echo-server" "$dir/echo/main.go"
+    noheap "$tmp/echo-server"
+    grep -F ' T internal/runtime/syscall/linux.Syscall6' "$tmp/inspect.nm"
+    for fn in Read Write Socket Bind Port Listen Accept Send Close; do
+        grep -F " T nogcio.$fn" "$tmp/inspect.nm" >/dev/null
+    done
+    timeout 20 python3 "$dir/echo/check.py" "$tmp/echo-server" $tags
+done
+
 # User assembly cannot be certified from relocations alone.
 mkdir "$tmp/asm"
 printf 'module example.org/asm\ngo 1.27\n' >"$tmp/asm/go.mod"

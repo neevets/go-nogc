@@ -288,7 +288,8 @@ func example() {
 }
 ```
 
-* A direct byte constructor can return a single-field holder. The compiler
+* A direct byte constructor can return a holder with one byte slice and
+  scalar metadata, as in the [TCP echo server](nogc-audit.md#blocking-io-on-linuxamd64). The compiler
   puts the region token in the caller's frame. Cleanup runs on function
   return or supported panic, after user defers. It does not run at the end
   of an inner block. The token is not part of the Go struct layout.

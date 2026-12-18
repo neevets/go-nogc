@@ -38,7 +38,7 @@ The first audit retains the normal runtime while enabling the three
 package flags. It expects to find the collector. The second audit selects
 the standalone target without any compiler flags. Both commands should
 exit successfully. The stricter audit requires `timeout`, an address-space
-limit via `ulimit -v` and unstripped Go executables.
+limit via `ulimit -v`, Python 3.8+, loopback TCP and unstripped Go executables.
 
 ## What changes in the target
 
@@ -206,8 +206,12 @@ three-word token from the start, including when the constructor panics.
 [Region planning](../src/cmd/compile/internal/walk/nogcregion.go) registers
 the caller's cleanup before any user defer that can see the returned view.
 
-This first subset requires one `int` parameter, used once for the length,
-and one `[]byte` result, optionally wrapped in a single-field struct.
+The length is one `int` parameter used once. A direct `[]byte` result
+can also be wrapped in a struct with a single byte slice and any number
+of scalar fields. For structs, other scalar parameters and literal values
+may initialize those fields directly. Only the length parameter changes
+in the private ABI. The [growth test](../src/cmd/compile/internal/test/testdata/nogc/standalone/packet_owner.go)
+checks field values and a nonzero view offset across multiple growths.
 The body may initialize individual elements with
 constant indices and values and return the buffer or a constant-bound
 view. A direct `return make([]byte, n)` also works. Functions used as
@@ -246,7 +250,7 @@ Constants from these packages are also accepted. Prefix and suffix cuts
 return views of the input. They confer no extra lifetime on its storage.
 
 1. The [importer](../src/cmd/compile/internal/noder/import.go) admits only
-   these six paths for the standalone Linux main package. The
+   these six paths and the nogcio wrappers for the standalone Linux main package. The
    [object check](../src/cmd/compile/internal/noder/nogc.go) uses resolved
    types before inlining, so aliases and dot imports cannot bypass the
    [shared list](../src/cmd/internal/objabi/nogc.go). Blank imports fail.
@@ -287,6 +291,36 @@ to every package with application inlining disabled, and exercises the
 [reviewed functions](../src/cmd/compile/internal/test/testdata/nogc/standalone/leaves.go).
 It also checks the [local collection example](nogc.md#local-collections-on-standalone-linuxamd64)
 for surviving heap, collector, barrier and ordinary map or growth helpers.
+
+## Blocking I/O on Linux/amd64
+
+The standalone [nogcio package](../src/nogcio/io_linux_amd64.go) exposes
+nine operations. Read and Write take an existing descriptor and a byte
+slice. Socket, Bind, Port, Listen, Accept, Send and Close support an IPv4
+TCP listener on loopback. Bind with port zero requests a kernel-selected
+port. Calls return a descriptor, byte count, port or zero on success and a
+negative Linux errno on failure. Read, Write, Send and Accept retry EINTR.
+Writes can be short. Send suppresses SIGPIPE on disconnected sockets.
+Close never retries. Blocking calls stall the entire thread.
+
+The linker allows the raw syscall primitive only as a direct call from a
+reviewed, non-inlined wrapper. There is no user-selectable syscall number.
+Application imports of os, net, syscall and unsafe remain rejected.
+
+The [echo program](../src/cmd/compile/internal/test/testdata/nogc/echo/main.go)
+accepts one client, reads into a regional Packet payload and returns the
+stream until EOF. It writes the chosen port and final byte count in binary
+to stdout. The [driver](../src/cmd/compile/internal/test/testdata/nogc/echo/check.py)
+uses real TCP, sends binary inputs of 0, 1 and 262,177 bytes, half-closes
+the connection and checks every echoed byte. Each instrumented run used
+one 131,072-byte mapping for a 65,537-byte buffer, returned it to the cache
+and unmapped it at exit with zero live and cached bytes.
+
+```sh
+dir=src/cmd/compile/internal/test/testdata/nogc
+GOEXPERIMENT=nogc CGO_ENABLED=0 ./bin/go build -tags=nogcstats -o /tmp/echo-server "$dir/echo/main.go"
+timeout 20 python3 "$dir/echo/check.py" /tmp/echo-server stats
+```
 
 ### Remaining dependencies
 

@@ -15,18 +15,43 @@ import (
 // returns that same slice or a view. No call, alias, alternate control
 // flow or store to a different object is permitted in this first subset.
 type byteConstructor struct {
+	length int // index of the int parameter replaced by the backing slice
 	alloc  *ir.MakeExpr
 	result *ir.Node // the expression containing the original make
 	refs   int
 	calls  []*ir.CallExpr
 }
 
+// ownedByteField rejects additional pointer-bearing fields, even omitted
+// ones. Scalar fields have ordinary value semantics and carry no token.
+func ownedByteField(t *types.Type) *types.Field {
+	if !t.IsStruct() {
+		return nil
+	}
+	var owner *types.Field
+	for _, f := range t.Fields() {
+		if f.Type.IsScalar() {
+			continue
+		}
+		if owner != nil || !types.Identical(f.Type, types.NewSlice(types.ByteType)) {
+			return nil
+		}
+		owner = f
+	}
+	return owner
+}
+
 func byteConstructorFor(fn *ir.Func) *byteConstructor {
 	t := fn.Type()
 	if fn.IsClosure() || fn.Wrapper() || fn.ABIWrapper() || fn.Sym().Linkname != "" ||
-		fn.Pragma&ir.Nosplit != 0 || t.Recv() != nil || t.NumParams() != 1 || t.NumResults() != 1 ||
-		t.Param(0).Type != types.Types[types.TINT] || len(fn.Body) == 0 {
+		fn.Pragma&ir.Nosplit != 0 || t.Recv() != nil || t.NumParams() == 0 || t.NumResults() != 1 ||
+		len(fn.Body) == 0 {
 		return nil
+	}
+	for _, param := range t.Params() {
+		if !param.Type.IsScalar() {
+			return nil
+		}
 	}
 	last := len(fn.Body) - 1
 	ret, ok := fn.Body[last].(*ir.ReturnStmt)
@@ -35,18 +60,33 @@ func byteConstructorFor(fn *ir.Func) *byteConstructor {
 	}
 	slot := &ret.Results[0]
 	resultType := t.Result(0).Type
-	// The single-field holder carries the view. Its owner token remains
-	// in the caller, outside the Go-visible struct and its copies.
+	// Copy scalar arguments or constants verbatim. Reject calls, loads and
+	// other expressions that could change evaluation order around make.
 	if lit, ok := (*slot).(*ir.CompLitExpr); ok && lit.Op() == ir.OSTRUCTLIT {
-		if len(lit.List) != 1 || len(lit.Init()) != 0 || !resultType.IsStruct() || resultType.NumFields() != 1 {
+		owner := ownedByteField(resultType)
+		if owner == nil || len(lit.Init()) != 0 {
 			return nil
 		}
-		field, ok := lit.List[0].(*ir.StructKeyExpr)
-		if !ok {
+		slot = nil
+		for _, elem := range lit.List {
+			field, ok := elem.(*ir.StructKeyExpr)
+			if !ok || len(field.Init()) != 0 || len(field.Value.Init()) != 0 {
+				return nil
+			}
+			if field.Field == owner {
+				slot = &field.Value
+			} else if field.Value.Op() != ir.OLITERAL {
+				if name, ok := field.Value.(*ir.Name); !ok || name.Class != ir.PPARAM {
+					return nil
+				}
+			}
+		}
+		if slot == nil {
 			return nil
 		}
-		resultType = field.Field.Type
-		slot = &field.Value
+		resultType = owner.Type
+	} else if t.NumParams() != 1 {
+		return nil
 	}
 	if view, ok := (*slot).(*ir.SliceExpr); ok {
 		if len(view.Init()) != 0 {
@@ -89,8 +129,18 @@ func byteConstructorFor(fn *ir.Func) *byteConstructor {
 		slot = &as.Y
 	}
 	m, ok := (*slot).(*ir.MakeExpr)
-	if !ok || m.Op() != ir.OMAKESLICE || m.Len != t.Param(0).Nname || m.Cap != nil ||
+	if !ok || m.Op() != ir.OMAKESLICE || m.Cap != nil ||
 		len(m.Init()) != 0 || !types.Identical(m.Type().Elem(), types.ByteType) || !types.Identical(m.Type(), resultType) {
+		return nil
+	}
+	length := -1
+	for i, param := range t.Params() {
+		if param.Type == types.Types[types.TINT] && param.Nname == m.Len {
+			length = i
+			break
+		}
+	}
+	if length < 0 {
 		return nil
 	}
 	// Do not drop any hidden uses of the length or side effects.
@@ -103,7 +153,7 @@ func byteConstructorFor(fn *ir.Func) *byteConstructor {
 	if uses != 1 {
 		return nil
 	}
-	return &byteConstructor{alloc: m, result: slot}
+	return &byteConstructor{length: length, alloc: m, result: slot}
 }
 
 // MarkNoGCConstructors keeps the allocator visible until specialization.
@@ -139,7 +189,7 @@ func LowerNoGCConstructors(funcs []*ir.Func) {
 					c.refs++
 				}
 			case *ir.CallExpr:
-				if name, ok := n.Fun.(*ir.Name); ok && n.Op() == ir.OCALLFUNC && len(n.Args) == 1 {
+				if name, ok := n.Fun.(*ir.Name); ok && n.Op() == ir.OCALLFUNC && len(n.Args) == name.Type().NumParams() {
 					if c := constructors[name]; c != nil {
 						c.calls = append(c.calls, n)
 					}
@@ -155,8 +205,11 @@ func LowerNoGCConstructors(funcs []*ir.Func) {
 			continue // Taking a function value would expose the old ABI.
 		}
 		typ := fn.Type()
-		old := fn.Dcl[0]
-		if old != typ.Param(0).Nname {
+		if len(fn.Dcl) <= c.length {
+			continue
+		}
+		old := fn.Dcl[c.length]
+		if old != typ.Param(c.length).Nname {
 			continue
 		}
 		backing := ir.NewNameAt(old.Pos(), typecheck.Lookup(".nogcBacking"), c.alloc.Type())
@@ -164,8 +217,10 @@ func LowerNoGCConstructors(funcs []*ir.Func) {
 		backing.SetUsed(true)
 		field := types.NewField(backing.Pos(), backing.Sym(), backing.Type())
 		field.Nname = backing
-		fn.Nname.SetType(types.NewSignature(nil, []*types.Field{field}, typ.Results()))
-		fn.Dcl[0] = backing
+		params := append([]*types.Field(nil), typ.Params()...)
+		params[c.length] = field
+		fn.Nname.SetType(types.NewSignature(nil, params, typ.Results()))
+		fn.Dcl[c.length] = backing
 		*c.result = backing
 		for _, call := range c.calls {
 			if rewritten[call] {
@@ -175,8 +230,8 @@ func LowerNoGCConstructors(funcs []*ir.Func) {
 			m := ir.Copy(c.alloc).(*ir.MakeExpr)
 			m.CallerOwned = true
 			m.SetPos(call.Pos())
-			m.Len = call.Args[0]
-			call.Args[0] = m
+			m.Len = call.Args[c.length]
+			call.Args[c.length] = m
 			if base.Debug.NoGCReport != 0 {
 				base.WarnfAt(call.Pos(), "nogc: caller owns backing for %s", ir.FuncName(fn))
 			}
