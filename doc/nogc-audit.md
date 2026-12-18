@@ -242,6 +242,7 @@ Admission is per object, even for calls that would be inlined away.
 | `bytes` | `Equal`, `HasPrefix`, `HasSuffix`, `CutPrefix`, `CutSuffix` | Buffer growth, error globals |
 | `strings` | `HasPrefix`, `HasSuffix`, `CutPrefix`, `CutSuffix` | `Clone` and builders |
 | `encoding/binary` | `BigEndian` and `LittleEndian` with `Uint16/32/64` and `PutUint16/32/64` | Reflection, interfaces and appending writes |
+| `net/http` | `StatusText` and constants | `ListenAndServe`, clients and transports |
 | `math` | `Abs`, `Float64bits`, `Float64frombits`, `Signbit`, `IsInf`, `IsNaN` | Functions using CPU dispatch state |
 | `unicode/utf8` | `RuneStart`, `RuneLen`, `ValidRune` | Decoding with lookup tables |
 | `strconv` | `FormatBool`, which returns one of two constant strings | Allocating integer formats and parsing error paths |
@@ -250,7 +251,7 @@ Constants from these packages are also accepted. Prefix and suffix cuts
 return views of the input. They confer no extra lifetime on its storage.
 
 1. The [importer](../src/cmd/compile/internal/noder/import.go) admits only
-   these six paths and the nogcio wrappers for the standalone Linux main package. The
+   these seven paths and the nogcio wrappers for the standalone Linux main package. The
    [object check](../src/cmd/compile/internal/noder/nogc.go) uses resolved
    types before inlining, so aliases and dot imports cannot bypass the
    [shared list](../src/cmd/internal/objabi/nogc.go). Blank imports fail.
@@ -262,7 +263,7 @@ return views of the input. They confer no extra lifetime on its storage.
    rejected by the linker. Ordinary builds keep the full init graph.
 3. The linker checks the remaining text, indirect calls and named writable
    package data. Only the two zero-sized byte-order markers are permitted
-   as variables from the six packages. Read-only compiler metadata can be
+   as variables from the seven packages. Read-only compiler metadata can be
    deduplicated across packages. The call graph and generated code must
    be re-audited when updating the Go sources.
 
@@ -287,7 +288,7 @@ On Linux/amd64 the stripped standalone executable measured 20,604 bytes
 and the ordinary build with identical flags measured 1,228,924 bytes.
 These are file sizes for this example. The audit compares both outputs,
 checks unstripped builds with `nm` and `objdump`, requires actual calls
-to every package with application inlining disabled, and exercises the
+to the original six packages with application inlining disabled, and exercises the
 [reviewed functions](../src/cmd/compile/internal/test/testdata/nogc/standalone/leaves.go).
 It also checks the [local collection example](nogc.md#local-collections-on-standalone-linuxamd64)
 for surviving heap, collector, barrier and ordinary map or growth helpers.
@@ -322,6 +323,53 @@ GOEXPERIMENT=nogc CGO_ENABLED=0 ./bin/go build -tags=nogcstats -o /tmp/echo-serv
 timeout 20 python3 "$dir/echo/check.py" /tmp/echo-server stats
 ```
 
+## Nonblocking TCP and the HTTP probe
+
+The [epoll wrappers](../src/nogcio/poll_linux_amd64.go) add nonblocking
+IPv4 TCP listeners and accepted sockets, a close-on-exec epoll descriptor,
+level-triggered read and write interest, and a monotonic millisecond clock.
+Use SocketNonblock and AcceptNonblock together. The latter sets flags on
+the new connection only. Read and Send may return Again or a short count.
+PollWait reports one event and a 64-bit application tag, zero on timeout
+and a negative errno on failure. Interrupted lets the caller recompute its
+deadline. The kernel copies the tag without retaining a Go address.
+
+The [HTTP probe](../src/cmd/compile/internal/test/testdata/nogc/pollhttp/main.go)
+runs one event loop on 127.0.0.1. Start it with the following commands
+and use the printed URL. The default process serves until interrupted.
+
+```sh
+dir=src/cmd/compile/internal/test/testdata/nogc
+GOEXPERIMENT=nogc CGO_ENABLED=0 ./bin/go build -trimpath -ldflags="-s -w -buildid=" -o /tmp/pollhttp "$dir/pollhttp/main.go"
+/tmp/pollhttp
+```
+
+The example accepts a deliberately small HTTP/1.1 subset. GET on / and
+/health returns 200. It requires a Host field, rejects body framing, and
+closes after one request. It has no TLS, keep-alive or general header
+parser. The application uses net/http constants and StatusText. The
+parser, event loop and writes belong to this example. The full net/http
+archive builds, but linking the standard ListenAndServe or DefaultClient
+remains unsupported. The audit checks both the archive and the executable
+and requires a real call to net/http.StatusText in the disassembly.
+
+One 128 KiB mapping supplies 16 disjoint 8 KiB blocks. Each slot tracks
+its generation, input length and write offset. A stale event cannot index
+a later owner's data. The event loop takes at most one socket operation
+per dispatch and removes the listener while full. Accepting resumes when
+a slot opens. The request and response each have an absolute 30 second
+deadline. No blocking I/O is performed on the network descriptors.
+
+The [loopback test](../src/cmd/compile/internal/test/testdata/nogc/pollhttp/check.py)
+uses two finite modes selected with the linker's -X option. Audit mode
+processes 40 connections. It fills all 16 slots and checks that another
+client receives a reply while an 8 MiB test response remains unread.
+The extra /large route is available only in that mode. Expiry mode shortens
+the deadline to one second and verifies that the seventeenth client can
+make progress after 16 incomplete requests expire. Both instrumented
+modes finish with one mmap, one munmap and zero live or cached bytes.
+The default service holds the mapping while running.
+
 ### Remaining dependencies
 
 * `sync` needs rules for contended locks, semaphore waits, scheduler
@@ -337,7 +385,7 @@ The [pipeline](../src/cmd/compile/internal/test/testdata/nogc/pipeline/main.go)
 has two goroutines on one OS thread. The compiler recognizes a single
 producer in main and one named consumer. The queue holds 1 to 64 messages.
 This is a cooperative scheduler. It cannot run two cores in parallel or
-preempt a compute loop. Operations in nogcio block both goroutines.
+preempt a compute loop. Blocking calls in nogcio stall both goroutines.
 
 ```go
 func consume(q chan []byte) {

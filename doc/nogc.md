@@ -332,6 +332,13 @@ The balance counts region capacity on loan and cached mappings after the
 final drain. It does not measure total process memory. A second fixture
 forces growth through 20,000 distinct keys and checks panic cleanup.
 
+## HTTP on loopback
+
+The [nonblocking HTTP probe](nogc-audit.md#nonblocking-tcp-and-the-http-probe)
+serves 16 concurrent connections using epoll on Linux/amd64. It exercises
+net/http.StatusText and constants. General net/http serving, TLS and
+client transports remain outside the audited subset.
+
 ## Next milestone
 
 The [standalone packet audit](nogc-audit.md) now passes on Linux/amd64.

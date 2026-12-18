@@ -354,6 +354,35 @@ for tags in '' nogcstats; do
     timeout 20 python3 "$dir/echo/check.py" "$tmp/echo-server" $tags
 done
 
+# The whole archive can compile even if its serving path cannot link.
+# Require a reachable net/http leaf in an executable and exercise real
+# nonblocking sockets, short writes, saturation and expiration.
+standalone build -o "$tmp/http.a" net/http
+"$go" tool nm "$tmp/http.a" >"$tmp/http.nm"
+grep -F ' T net/http.ListenAndServe' "$tmp/http.nm"
+reject 'unaudited standard library object net/http.ListenAndServe' 'import "net/http"
+func main(){ http.ListenAndServe("127.0.0.1:0",nil) }'
+reject 'unaudited standard library object net/http.DefaultClient' 'import "net/http"
+func main(){ println(http.DefaultClient==nil) }'
+standalone build -o "$tmp/poll" "$dir/standalone/poll.go"
+timeout 5 "$tmp/poll"
+noheap "$tmp/poll"
+for flags in '' -l; do
+    standalone build -gcflags="$flags" -tags=nogcstats -ldflags=-X=main.mode=audit -o "$tmp/pollhttp" "$dir/pollhttp/main.go"
+    noheap "$tmp/pollhttp"
+    grep -F ' T net/http.StatusText' "$tmp/inspect.nm"
+    grep -F 'CALL net/http.StatusText(' "$tmp/inspect.s"
+    for fn in SocketNonblock AcceptNonblock PollOpen PollCtl PollWait MonotonicMillis; do
+        grep -F " T nogcio.$fn" "$tmp/inspect.nm" >/dev/null
+    done
+    timeout 25 python3 "$dir/pollhttp/check.py" "$tmp/pollhttp" nogcstats
+done
+standalone build -tags=nogcstats -ldflags=-X=main.mode=expiry -o "$tmp/pollhttp" "$dir/pollhttp/main.go"
+timeout 15 python3 "$dir/pollhttp/check.py" "$tmp/pollhttp" expiry
+standalone build -trimpath -ldflags="-s -w -buildid= -X=main.mode=audit" -o "$tmp/pollhttp" "$dir/pollhttp/main.go"
+timeout 25 python3 "$dir/pollhttp/check.py" "$tmp/pollhttp"
+echo "pollhttp release bytes=$(wc -c <"$tmp/pollhttp")"
+
 # The worker executes on a separate stack. Test both a full batch and
 # draining an empty or partially filled queue, with distinct panic owners.
 pipe="$dir/pipeline/main.go"

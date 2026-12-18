@@ -4,7 +4,7 @@
 
 //go:build goexperiment.nogc
 
-// Package nogcio provides blocking descriptor I/O for standalone Linux/amd64.
+// Package nogcio provides descriptor I/O for standalone Linux/amd64.
 // Failures return a negative Linux errno. Calls neither retain Go pointers
 // nor enter a scheduler. Keep the system call sites visible to the linker.
 package nogcio
@@ -78,7 +78,7 @@ func Send(fd int, p []byte) int {
 	}
 }
 
-// Socket opens a close-on-exec IPv4 TCP socket.
+// Socket opens a blocking close-on-exec IPv4 TCP socket.
 //
 //go:noinline
 func Socket() int {
@@ -130,7 +130,7 @@ func Listen(fd, backlog int) int {
 	return -int(e)
 }
 
-// Accept returns a close-on-exec client descriptor.
+// Accept returns a blocking close-on-exec client descriptor.
 //
 //go:noinline
 func Accept(fd int) int {
