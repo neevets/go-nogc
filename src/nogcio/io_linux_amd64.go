@@ -5,8 +5,8 @@
 //go:build goexperiment.nogc
 
 // Package nogcio provides descriptor I/O for standalone Linux/amd64.
-// Failures return a negative Linux errno. Calls neither retain Go pointers
-// nor enter a scheduler. Keep the system call sites visible to the linker.
+// Low-level calls return negative Linux errno values and never retain
+// buffers. Serve, Receive and Reply use the cooperative scheduler.
 package nogcio
 
 import (

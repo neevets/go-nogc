@@ -260,6 +260,7 @@ func Main(archInit func(*ssagen.ArchInfo)) {
 	standalone := buildcfg.Experiment.NoGC && base.Debug.NoGCStrict == 2 && buildcfg.GOOS == "linux"
 	if standalone {
 		walk.MarkNoGCConstructors(typecheck.Target.Funcs)
+		walk.LowerNoGCServe(typecheck.Target.Funcs)
 		walk.LowerNoGCPipelines(typecheck.Target.Funcs)
 		base.ExitIfErrors()
 	}

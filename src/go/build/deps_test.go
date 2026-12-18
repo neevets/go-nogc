@@ -98,6 +98,7 @@ var depsRules = `
 	< internal/asan
 	< internal/runtime/sys
 	< internal/runtime/syscall/linux
+	< nogcio
 	< internal/runtime/syscall/windows
 	< internal/runtime/atomic
 	< internal/runtime/exithook

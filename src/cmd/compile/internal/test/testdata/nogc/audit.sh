@@ -529,6 +529,38 @@ func main(){ n:=2; q:=make(chan []byte,2); for range n { go worker(q) }; for ran
 reject 'nogc: use after send of b' "$worker
 func main(){ q:=make(chan []byte,2); for range 3 { go worker(q) }; for range 4 { b:=make([]byte,128); q<-b; println(len(b)) }; close(q) }"
 
+# A parked handler must not block other sockets. Inspect both builds for
+# the precise three indirect calls the scheduler and cleanup require.
+standalone build -o "$tmp/invalid" "$dir/standalone/serve.go"
+timeout 5 "$tmp/invalid"
+reject 'nogc: Serve requires a named local handler' 'import "nogcio"
+func cb() {}
+func main(){ f:=cb; nogcio.Serve(1,1,1,1,f) }'
+reject 'nogc: Serve requires a named local handler' 'import "nogcio"
+func main(){ n:=0; nogcio.Serve(1,1,1,1,func(){n++}) }'
+reject 'nogc: nogcio.Serve must be called directly' 'import "nogcio"
+func cb() {}
+func main(){ f:=nogcio.Serve; f(1,1,1,1,cb) }'
+for flags in '' -l; do
+    standalone build -gcflags="$flags" -tags=nogcstats -ldflags=-X=main.mode=audit -o "$tmp/net" "$dir/workerecho/main.go"
+    noheap "$tmp/net"
+    awk '
+    /^TEXT / {fn=$2}
+    ($4=="CALL" || $4=="JMP") && $5 !~ /\(SB\)|^0x/ {
+        if ($4!="CALL") bad=1
+        else if (fn=="runtime.nogcRunDefers(SB)") defers++
+        else if (fn=="runtime.nogcRunWorker(SB)") workers++
+        else if (fn=="runtime.nogcNetWorker(SB)") handlers++
+        else bad=1
+    }
+    END {exit (bad || defers!=1 || workers!=1 || handlers!=1)}' "$tmp/inspect.s"
+    timeout 25 python3 "$dir/workerecho/check.py" "$tmp/net" audit
+done
+for mode in expiry panic; do
+    standalone build -tags=nogcstats -ldflags="-X=main.mode=$mode" -o "$tmp/net" "$dir/workerecho/main.go"
+    timeout 15 python3 "$dir/workerecho/check.py" "$tmp/net" "$mode"
+done
+
 # User assembly cannot be certified from relocations alone.
 mkdir "$tmp/asm"
 printf 'module example.org/asm\ngo 1.27\n' >"$tmp/asm/go.mod"

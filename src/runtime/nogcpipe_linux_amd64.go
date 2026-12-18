@@ -16,7 +16,8 @@ type nogcMessage struct {
 }
 
 // Each worker has a separate g, stack, defer chain and receive token.
-// Workers park only between deliveries. The producer owns the queue.
+// Channel workers park between deliveries. Network workers can also
+// park while their handler waits for a descriptor.
 type nogcConsumer struct {
 	gp            g
 	in            nogcMessage
@@ -31,7 +32,7 @@ type nogcPipeline struct {
 	queue                      [64]nogcMessage
 	out                        nogcMessage
 	capacity, head, used       int
-	closed, cancel             bool
+	closed, cancel, network    bool
 	sent, received, runs, high uint64
 }
 
@@ -228,7 +229,7 @@ func nogcStop() {
 		nogcRegionReleaseOS(&p.queue[i].token)
 		p.queue[i].data = nil
 	}
-	if nogcStatsEnabled {
+	if nogcStatsEnabled && !p.network {
 		print("pipeline sent=", p.sent, " received=", p.received, " runs=", p.runs, " high=", p.high, "\n")
 	}
 }

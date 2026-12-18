@@ -76,7 +76,7 @@ func (d *deadcodePass) checkStandalone() {
 		// callback and tightly scoped calls to imported Win64 functions.
 		relocs := ldr.Relocs(s)
 		callback := ldr.SymPkg(s) == "runtime" && (name == "runtime.nogcRunDefers" ||
-			!ctxt.IsWindows() && name == "runtime.nogcRunWorker")
+			!ctxt.IsWindows() && (name == "runtime.nogcRunWorker" || name == "runtime.nogcNetWorker"))
 		for j := 0; j < relocs.Count(); j++ {
 			r := relocs.At(j)
 			if r.Sym() != 0 && ldr.SymName(r.Sym()) == "internal/runtime/syscall/linux.Syscall6" &&
@@ -122,6 +122,8 @@ func standaloneText(name string) bool {
 		"runtime.nogcFinish", "runtime.nogcInstallSignals", "runtime.nogcFault",
 		"runtime.sigreturn__sigaction",
 		"runtime.nogcRegionAcquire", "runtime.nogcRegionStatic", "runtime.nogcRegionSliceOS",
+		"runtime.nogcServe", "runtime.nogcNetStop", "runtime.nogcNetWorker", "runtime.nogcNetDispatch",
+		"runtime.nogcReceive", "runtime.nogcReply", "runtime.nogcSocketIO",
 		"runtime.nogcLaunch", "runtime.nogcSwitch", "runtime.nogcResume", "runtime.nogcRunWorker",
 		"runtime.nogcWorkerExit", "runtime.nogcProduce", "runtime.nogcSend", "runtime.nogcNext",
 		"runtime.nogcCurrent", "runtime.nogcClose", "runtime.nogcStop",

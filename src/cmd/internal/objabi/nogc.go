@@ -22,6 +22,7 @@ func NoGCLeaf(name string) bool {
 	case "nogcio.Read", "nogcio.Write", "nogcio.Send", "nogcio.Socket", "nogcio.Bind", "nogcio.Port",
 		"nogcio.Listen", "nogcio.Accept", "nogcio.Close",
 		"nogcio.SocketNonblock", "nogcio.AcceptNonblock", "nogcio.PollOpen", "nogcio.PollCtl", "nogcio.PollWait", "nogcio.MonotonicMillis",
+		"nogcio.Nonblocking", "nogcio.Serve", "nogcio.Receive", "nogcio.Reply",
 		"net/http.StatusText",
 		"math.Abs", "math.Float64bits", "math.Float64frombits", "math.IsInf", "math.IsNaN", "math.Signbit",
 		"strconv.FormatBool",

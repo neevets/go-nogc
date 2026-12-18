@@ -276,3 +276,37 @@ func lowerPipe(funcs []*ir.Func, main *ir.Func, start int, q *ir.Name, mk *ir.Ma
 	}
 	return true
 }
+
+// LowerNoGCServe verifies the target before inlining. The Serve
+// declaration has no implementation to fall back to through an alias.
+// Keep the original argument list and evaluation order.
+func LowerNoGCServe(funcs []*ir.Func) {
+	isServe := func(n ir.Node) bool {
+		name, ok := n.(*ir.Name)
+		return ok && name.Class == ir.PFUNC && name.Sym().Pkg != nil &&
+			name.Sym().Pkg.Path == "nogcio" && name.Sym().Name == "Serve"
+	}
+	for _, fn := range funcs {
+		ir.Visit(fn, func(n ir.Node) {
+			if isServe(n) {
+				base.ErrorfAt(fn.Pos(), 0, "nogc: nogcio.Serve must be called directly")
+				return
+			}
+			call, ok := n.(*ir.CallExpr)
+			if !ok || !isServe(call.Fun) || len(call.Args) != 5 {
+				return
+			}
+			// Rewrite before descending into the callee, so invalid handlers
+			// get one diagnostic instead of a spurious alias error too.
+			call.Fun = typecheck.LookupRuntime("nogcServe")
+			handler, ok := call.Args[4].(*ir.Name)
+			if !ok || handler.Class != ir.PFUNC || handler.Func == nil || handler.Func.IsClosure() ||
+				handler.Sym().Pkg != types.LocalPkg || handler.Sym().Linkname != "" ||
+				handler.Func.Pragma&ir.Nosplit != 0 || handler.Type().Recv() != nil ||
+				handler.Type().NumParams() != 0 || handler.Type().NumResults() != 0 {
+				base.ErrorfAt(call.Pos(), 0, "nogc: Serve requires a named local handler of type func()")
+				return
+			}
+		})
+	}
+}

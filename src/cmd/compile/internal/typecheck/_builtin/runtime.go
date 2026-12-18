@@ -331,3 +331,4 @@ func nogcNext() bool
 func nogcCurrent() []byte
 func nogcClose()
 func nogcStop()
+func nogcServe(listener, workers, limit, timeoutMS int, handler func()) int
