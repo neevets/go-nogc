@@ -483,6 +483,10 @@ func walkMakeSlice(n *ir.MakeExpr, init *ir.Nodes) ir.Node {
 		//     slice = makeslice(elemType, len, cap)
 		// }
 		maxStackSize := int64(base.Debug.VariableMakeThreshold)
+		if byteRegionTokens[n] != nil && maxStackSize == 32 && ir.MaxImplicitStackVarSize >= 64 {
+			// Cover the first cache line without acquiring shared storage.
+			maxStackSize = 64
+		}
 		var bound int64
 		if byteSliceBounds != nil {
 			bound = byteSliceBounds[n]
@@ -560,6 +564,12 @@ func walkMakeSlice(n *ir.MakeExpr, init *ir.Nodes) ir.Node {
 	length, capacity := typecheck.Conv(len, argtype), typecheck.Conv(cap, argtype)
 	var ptr *ir.CallExpr
 	if token := byteRegionTokens[n]; token != nil && fnname == "makeslice" {
+		if byteRegionCleanup != nil {
+			pos := base.Pos
+			walkStmtList(byteRegionCleanup)
+			init.Append(byteRegionCleanup...)
+			base.Pos = pos
+		}
 		ptr = mkcall("nogcRegionSlice", types.Types[types.TUNSAFEPTR], init, elem, length, capacity, typecheck.NodAddr(token))
 	} else {
 		ptr = mkcall(fnname, types.Types[types.TUNSAFEPTR], init, elem, length, capacity)

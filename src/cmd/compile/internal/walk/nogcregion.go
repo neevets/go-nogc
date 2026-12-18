@@ -15,6 +15,10 @@ import (
 // even when two makes have identical lengths and element types.
 var byteRegionTokens map[*ir.MakeExpr]*ir.Name
 
+// For a single, non-repeating site without user defers we can register
+// cleanup in the slow branch. Never defer once per loop iteration.
+var byteRegionCleanup ir.Nodes
+
 func planByteRegions(fn *ir.Func) {
 	if base.Flag.CompilingRuntime || base.Flag.N != 0 || base.Flag.ASan || base.Flag.MSan ||
 		fn.Pragma&ir.Nosplit != 0 || fn.Wrapper() || fn.ABIWrapper() {
@@ -25,8 +29,11 @@ func planByteRegions(fn *ir.Func) {
 	// never reach it. Tail calls can bypass our normal exit sequence.
 	var sites []*ir.MakeExpr
 	var appends []*ir.CallExpr
+	lazy := true
 	skip := ir.Any(fn, func(n ir.Node) bool {
 		switch n.Op() {
+		case ir.ODEFER, ir.OFOR, ir.ORANGE, ir.OGOTO:
+			lazy = false
 		case ir.OMOVE2HEAP, ir.OTAILCALL:
 			return true
 		case ir.OAPPEND:
@@ -71,7 +78,12 @@ func planByteRegions(fn *ir.Func) {
 		clo.Func.ClosureVars[0].Outer.SetByval(true)
 		prefix.Append(d)
 	}
-	fn.Body.Prepend(prefix...)
+	if lazy && len(sites) == 1 {
+		orderBlock(&prefix, map[string][]*ir.Name{})
+		byteRegionCleanup = prefix
+	} else {
+		fn.Body.Prepend(prefix...)
+	}
 }
 
 func regionCandidate(n *ir.MakeExpr) bool {
