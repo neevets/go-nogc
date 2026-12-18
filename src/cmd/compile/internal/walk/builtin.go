@@ -566,7 +566,11 @@ func walkMakeSlice(n *ir.MakeExpr, init *ir.Nodes) ir.Node {
 			init.Append(byteRegionCleanup...)
 			base.Pos = pos
 		}
-		ptr = mkcall("nogcRegionSlice", types.Types[types.TUNSAFEPTR], init, elem, length, capacity, typecheck.NodAddr(token))
+		if base.Debug.NoGCRegion == 2 {
+			ptr = mkcall("nogcRegionSliceOS", types.Types[types.TUNSAFEPTR], init, length, capacity, typecheck.NodAddr(token))
+		} else {
+			ptr = mkcall("nogcRegionSlice", types.Types[types.TUNSAFEPTR], init, elem, length, capacity, typecheck.NodAddr(token))
+		}
 	} else {
 		ptr = mkcall(fnname, types.Types[types.TUNSAFEPTR], init, elem, length, capacity)
 	}

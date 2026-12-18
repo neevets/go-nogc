@@ -72,6 +72,14 @@ func nogcRegionSlice(et *_type, length, capacity int, token *int) unsafe.Pointer
 	if length < 0 || length > capacity || capacity <= 0 || capacity > nogcRegionBytes {
 		return makeslice(et, length, capacity)
 	}
+	if p := nogcRegionStatic(capacity, token); p != nil {
+		return p
+	}
+	return makeslice(et, length, capacity)
+}
+
+// The caller has validated the slice and the static storage size.
+func nogcRegionStatic(capacity int, token *int) unsafe.Pointer {
 	small := capacity <= nogcChunkBytes
 	if *token != 0 && (*token > 0) != small {
 		// A loop may switch size classes. Return the previous slot first.
@@ -80,7 +88,7 @@ func nogcRegionSlice(et *_type, length, capacity int, token *int) unsafe.Pointer
 	if *token == 0 {
 		*token = nogcRegionAcquire(small)
 		if *token == 0 {
-			return makeslice(et, length, capacity)
+			return nil
 		}
 		if raceenabled {
 			nogcRegionRace(*token, true)

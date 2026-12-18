@@ -58,15 +58,21 @@ func planByteRegions(fn *ir.Func) {
 		call.AppendNoAlias = false
 	}
 
-	// Register cleanup before any user defer. A defer installed before
+	// If there are user defers, register cleanup first. A defer installed before
 	// a make may read the buffer via a closure, even during unwinding.
 	byteRegionTokens = make(map[*ir.MakeExpr]*ir.Name, len(sites))
 	var prefix ir.Nodes
+	tokenType := types.Types[types.TINT]
+	release := "nogcRegionRelease"
+	if base.Debug.NoGCRegion == 2 {
+		tokenType = types.NewArray(tokenType, 3)
+		release = "nogcRegionReleaseOS"
+	}
 	for _, site := range sites {
-		token := typecheck.TempAt(fn.Pos(), fn, types.Types[types.TINT])
+		token := typecheck.TempAt(fn.Pos(), fn, tokenType)
 		byteRegionTokens[site] = token
 		prefix.Append(typecheck.Stmt(ir.NewAssignStmt(fn.Pos(), token, nil)))
-		call := typecheck.Call(fn.Pos(), typecheck.LookupRuntime("nogcRegionRelease"),
+		call := typecheck.Call(fn.Pos(), typecheck.LookupRuntime(release),
 			[]ir.Node{typecheck.NodAddrAt(fn.Pos(), token)}, false)
 		d := ir.NewGoDeferStmt(fn.Pos(), ir.ODEFER, call)
 		typecheck.Stmt(d)

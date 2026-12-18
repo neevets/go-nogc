@@ -284,6 +284,12 @@ func ParseFlags() {
 	if Debug.MergeLocalsHash != "" {
 		MergeLocalsHash = NewHashDebug("mergelocals", Debug.MergeLocalsHash, nil)
 	}
+	if Debug.NoGCRegion < 0 || Debug.NoGCRegion > 2 {
+		log.Fatal("-d=nogcregion must be 0, 1 or 2")
+	}
+	if Debug.NoGCRegion == 2 && (buildcfg.GOOS != "linux" || buildcfg.GOARCH != "amd64") {
+		log.Fatal("-d=nogcregion=2 requires linux/amd64")
+	}
 	if Debug.VariableMakeHash != "" {
 		VariableMakeHash = NewHashDebug("variablemake", Debug.VariableMakeHash, nil)
 	}

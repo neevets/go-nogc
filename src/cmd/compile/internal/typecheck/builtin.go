@@ -257,10 +257,12 @@ var runtimeDecls = [...]struct {
 	{"KeepAlive", funcTag, 11},
 	{"nogcRegionSlice", funcTag, 165},
 	{"nogcRegionRelease", funcTag, 166},
+	{"nogcRegionSliceOS", funcTag, 169},
+	{"nogcRegionReleaseOS", funcTag, 170},
 }
 
 func runtimeTypes() []*types.Type {
-	var typs [167]*types.Type
+	var typs [171]*types.Type
 	typs[0] = types.ByteType
 	typs[1] = types.NewPtr(typs[0])
 	typs[2] = types.Types[types.TANY]
@@ -428,6 +430,10 @@ func runtimeTypes() []*types.Type {
 	typs[164] = types.NewPtr(typs[13])
 	typs[165] = newSig(params(typs[1], typs[13], typs[13], typs[164]), params(typs[7]))
 	typs[166] = newSig(params(typs[164]), nil)
+	typs[167] = types.NewArray(typs[13], 3)
+	typs[168] = types.NewPtr(typs[167])
+	typs[169] = newSig(params(typs[13], typs[13], typs[168]), params(typs[7]))
+	typs[170] = newSig(params(typs[168]), nil)
 	return typs[:]
 }
 

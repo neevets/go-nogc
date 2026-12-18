@@ -315,3 +315,5 @@ func KeepAlive(interface{})
 // Experimental scratch storage for non-escaping byte slices.
 func nogcRegionSlice(typ *byte, length, capacity int, token *int) unsafe.Pointer
 func nogcRegionRelease(token *int)
+func nogcRegionSliceOS(length, capacity int, state *[3]int) unsafe.Pointer
+func nogcRegionReleaseOS(state *[3]int)

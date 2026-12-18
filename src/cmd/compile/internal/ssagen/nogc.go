@@ -28,6 +28,10 @@ func reportAllocCalls(f *ssa.Func) {
 				base.WarnfAt(v.Pos, "nogc: %s: unresolved indirect call", f.Name)
 				continue
 			}
+			if call.Fn.Name == "runtime.nogcRegionSliceOS" {
+				base.WarnfAt(v.Pos, "nogc: %s: possible OS mapping via %s", f.Name, call.Fn.Name)
+				continue
+			}
 			if mayAllocate(call.Fn.Name) {
 				base.WarnfAt(v.Pos, "nogc: %s: possible allocation via %s", f.Name, call.Fn.Name)
 			}

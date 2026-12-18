@@ -127,6 +127,9 @@ func byteHeapRisk(n *ir.MakeExpr, ro *ir.ReassignOracle) string {
 		return ""
 	}
 	if byteRegionTokens[n] != nil {
+		if base.Debug.NoGCRegion == 2 {
+			return "" // Overflow is mapped outside the Go heap.
+		}
 		if bound > 0 && bound <= 65536 {
 			return "region pool exhaustion or contention"
 		}

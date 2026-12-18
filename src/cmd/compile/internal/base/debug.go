@@ -62,7 +62,7 @@ type DebugFlags struct {
 	MergeLocalsHTrace     int    `help:"hash-selected trace debug output for locals merging"`
 	Nil                   int    `help:"print information about nil checks"`
 	NoDeadLocals          int    `help:"disable deadlocals pass" concurrent:"ok"`
-	NoGCRegion            int    `help:"borrow reusable runtime buffers for dynamic local byte slices" concurrent:"ok"`
+	NoGCRegion            int    `help:"borrow static byte buffers (1) or use sysAlloc on overflow (2, linux/amd64)" concurrent:"ok"`
 	NoGCReport            int    `help:"report slice placement and possible allocation calls after SSA optimization"`
 	NoGCStrict            int    `help:"reject possible Go heap backing stores for byte slice make sites in this package"`
 	NoGCStack             int    `help:"use bounded stack buffers for non-escaping byte slices" concurrent:"ok"`
