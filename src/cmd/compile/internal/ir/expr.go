@@ -440,9 +440,12 @@ func (n *LogicalExpr) SetOp(op Op) {
 // but *not* OMAKE (that's a pre-typechecking CallExpr).
 type MakeExpr struct {
 	miniExpr
-	RType Node `mknode:"-"` // see reflectdata/helpers.go
-	Len   Node
-	Cap   Node
+	// CallerOwned marks a make moved to the caller of a byte constructor.
+	// Even a literal argument here was a run-time length in the source.
+	CallerOwned bool
+	RType       Node `mknode:"-"` // see reflectdata/helpers.go
+	Len         Node
+	Cap         Node
 }
 
 func NewMakeExpr(pos src.XPos, op Op, len, cap Node) *MakeExpr {

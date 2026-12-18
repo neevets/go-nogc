@@ -29,6 +29,8 @@ func reportSlice(loc *location) {
 		if why := HeapAllocReason(n); why != "" {
 			reason = why
 		}
+	case n.CallerOwned:
+		reason = "caller-owned byte region"
 	case ir.IsSmallIntConst(capacity):
 		reason = "stack eligible"
 	case !n.Type().Elem().IsKind(types.TUINT8):

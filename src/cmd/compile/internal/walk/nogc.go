@@ -21,7 +21,7 @@ var byteSliceBounds map[*ir.MakeExpr]int64
 // fit. Reuse walkMakeSlice's capacity guard, zeroing and panic paths.
 // The budget limits aggregate backing storage across sites in one frame.
 func planByteSlice(n *ir.MakeExpr, ro *ir.ReassignOracle, budget int64) int64 {
-	if n.Esc() != ir.EscNone || !n.Type().Elem().IsKind(types.TUINT8) {
+	if n.CallerOwned || n.Esc() != ir.EscNone || !n.Type().Elem().IsKind(types.TUINT8) {
 		return 0
 	}
 	capacity := n.Cap
@@ -110,6 +110,12 @@ func byteHeapRisk(n *ir.MakeExpr, ro *ir.ReassignOracle) string {
 			return why
 		}
 		return "backing array escapes the function or iteration"
+	}
+	if n.CallerOwned {
+		if byteRegionTokens[n] != nil && base.Debug.NoGCRegion == 2 {
+			return ""
+		}
+		return "caller-owned buffer requires an available region token"
 	}
 	capacity := n.Cap
 	if capacity == nil {

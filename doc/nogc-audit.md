@@ -179,6 +179,49 @@ directly. It never resumes the failing instruction or unwinds Go frames.
 checks the exact diagnostic, exit code and absence of a deferred print.
 A signal is distinct from a compiler-generated bounds or divide panic.
 
+## Returning a byte slice on Linux/amd64
+
+The first ownership transfer uses destination passing. For example, the
+[constructor test](../src/cmd/compile/internal/test/testdata/nogc/standalone/owner.go)
+uses ordinary Go syntax.
+
+```go
+func crearBuffer(n int) []byte {
+    b := make([]byte, n)
+    b[0] = 7
+    return b[:4]
+}
+```
+
+The [compiler pass](../src/cmd/compile/internal/walk/nogcowner.go) keeps
+eligible constructors out of the inliner and checks their direct uses in
+the closed application package. Before escape analysis it moves `make` to
+the call site and replaces the internal length argument with the full
+destination slice. The expression for `n` runs once. Only a slice header
+crosses the function boundary in each direction. The caller owns a local
+three-word token from the start, including when the constructor panics.
+[Region planning](../src/cmd/compile/internal/walk/nogcregion.go) registers
+the caller's cleanup before any user defer that can see the returned view.
+
+This first subset requires one `int` parameter, used once for the length,
+and one `[]byte` result. The body may initialize individual elements with
+constant indices and values and return the buffer or a constant-bound
+view. A direct `return make([]byte, n)` also works. Functions used as
+values, additional aliases, nested forwarding and surviving loop aliases
+are outside this subset. The normal escape analysis follows the moved
+allocation through every caller use. A global slice or interior pointer
+fails the strict check. Each site consumes one of four tokens per frame.
+An empty slice owns no storage.
+
+The audit compares stdout and stderr together with normal Go, including a
+run with inlining disabled. It exercises four simultaneous results, offsets,
+full-slice capacity limits, sizes from 0 to 131,073 bytes, side effects in
+the length and panics in either frame. The observed balance was 12 slot
+loans and returns, 9 mappings and unmaps and zero outstanding bytes.
+The constructor disassembly contains no regional allocation, slice copy
+or cleanup call. A [leaking constructor](../src/cmd/compile/internal/test/testdata/nogc/standalone/owner_escape.go)
+and caller-side escapes must fail to compile.
+
 ## Limits and next checks
 
 This prototype excludes imports, dynamic initialization, cgo, goroutines,

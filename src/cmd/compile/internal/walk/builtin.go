@@ -441,7 +441,7 @@ func walkMakeSlice(n *ir.MakeExpr, init *ir.Nodes) ir.Node {
 		if why := escape.HeapAllocReason(n); why != "" {
 			base.Fatalf("%v has EscNone, but %v", n, why)
 		}
-		if ir.IsSmallIntConst(cap) {
+		if !n.CallerOwned && ir.IsSmallIntConst(cap) {
 			// Constant backing array - allocate it and slice it.
 			cap := typecheck.IndexConst(cap)
 			// Note that len might not be constant. If it isn't, check for panics.
@@ -468,7 +468,9 @@ func walkMakeSlice(n *ir.MakeExpr, init *ir.Nodes) ir.Node {
 			return walkExpr(typecheck.Expr(typecheck.Conv(s, n.Type())), init)
 		}
 		// Check that this optimization is enabled in general and for this node.
-		tryStack = base.Flag.N == 0 && base.VariableMakeHash.MatchPos(n.Pos(), nil)
+		// A caller-owned literal may be negative or too large for a
+		// constant backing array. Keep allocation and validation together.
+		tryStack = !n.CallerOwned && base.Flag.N == 0 && base.VariableMakeHash.MatchPos(n.Pos(), nil)
 	}
 
 	// The final result is assigned to this variable.

@@ -195,6 +195,46 @@ func main() { out=make([]byte,1500) }'
 reject 'nogc: goroutines' 'func main() { go println(1) }'
 reject 'nogc: recover' 'func main() { defer func(){ recover() }() }'
 reject 'nogc: defer requires' 'func main() { for range 2 { defer println(1) } }'
+# Destination passing must be correct across call boundaries even with
+# inlining disabled. Compare program output before inspecting counters.
+owner=$dir/standalone/owner.go
+"$go" build -o "$tmp/reference" "$owner"
+"$tmp/reference" >"$tmp/reference.out" 2>&1
+for options in '' -l; do
+    standalone build -gcflags="$options" -o "$tmp/owner" "$owner"
+    "$tmp/owner" >"$tmp/owner.out" 2>&1
+    cmp "$tmp/reference.out" "$tmp/owner.out"
+done
+"$go" tool objdump -s '^main\.(crearBuffer|window|whole|direct)$' "$tmp/owner" >"$tmp/constructors.s"
+grep -F 'TEXT main.crearBuffer(' "$tmp/constructors.s"
+if grep -E 'runtime\.(nogcRegion|deferproc|makeslice|memmove|slicecopy)' "$tmp/constructors.s"; then exit 1; fi
+for mode in return panic bounds negative; do
+    standalone build -tags=nogcstats -ldflags="-X=main.mode=$mode" -o "$tmp/owner" "$owner"
+    rc=0
+    "$tmp/owner" >"$tmp/owner.stats" 2>&1 || rc=$?
+    if [ "$mode" = return ]; then
+        test "$rc" = 0
+        grep -Fx 'nogcstats slots=12 releases=12 mmap=9 hits=0 returns=4 munmap=9 peak=540672 live=0 cached=0' "$tmp/owner.stats"
+    else
+        test "$rc" = 2
+        grep -E '^nogcstats .* live=0 cached=0$' "$tmp/owner.stats"
+        grep -Fx 'panic: standalone Go program terminated' "$tmp/owner.stats"
+    fi
+done
+if standalone build -o "$tmp/rejected" "$dir/standalone/owner_escape.go" >"$tmp/error" 2>&1; then
+    echo "unexpectedly accepted leaking constructor" >&2
+    exit 1
+fi
+grep -F 'nogcstrict: unsafeConstructor: possible heap backing' "$tmp/error"
+reject 'nogcstrict: main: possible heap backing' 'var leaked []byte
+func create(n int) []byte { return make([]byte, n) }
+func main() { leaked = create(1500) }'
+reject 'nogcstrict: main: possible heap backing' 'var escaped *byte
+func create(n int) []byte { return make([]byte, n) }
+func main() { escaped = &create(1500)[0] }'
+reject 'nogcstrict: main: possible heap backing' 'func create(n int) []byte { return make([]byte, n) }
+func main() { var x []byte; for i := range 3 { y := create(i+1); if i != 0 { println(x[0]) }; x = y } }'
+
 # User assembly cannot be certified from relocations alone.
 mkdir "$tmp/asm"
 printf 'module example.org/asm\ngo 1.27\n' >"$tmp/asm/go.mod"

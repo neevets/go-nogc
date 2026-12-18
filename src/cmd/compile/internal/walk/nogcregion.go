@@ -102,6 +102,6 @@ func regionCandidate(n *ir.MakeExpr) bool {
 	}
 	// Match the existing makeslice path. Leave 64-bit arguments on
 	// 32-bit targets to makeslice64, which checks for truncation.
-	return !ir.IsSmallIntConst(capacity) && n.Len.Type().Size() <= int64(types.PtrSize) &&
+	return (n.CallerOwned || !ir.IsSmallIntConst(capacity)) && n.Len.Type().Size() <= int64(types.PtrSize) &&
 		capacity.Type().Size() <= int64(types.PtrSize)
 }

@@ -29,6 +29,7 @@ import (
 	"cmd/compile/internal/staticinit"
 	"cmd/compile/internal/typecheck"
 	"cmd/compile/internal/types"
+	"cmd/compile/internal/walk"
 	"cmd/internal/dwarf"
 	"cmd/internal/obj"
 	"cmd/internal/objabi"
@@ -254,6 +255,13 @@ func Main(archInit func(*ssagen.ArchInfo)) {
 	// Apply bloop markings.
 	bloop.Walk(typecheck.Target)
 
+	// Keep candidate constructors intact until all direct callers and
+	// generated wrappers are visible. Never change an exported library ABI.
+	standalone := buildcfg.Experiment.NoGC && base.Debug.NoGCStrict == 2 && buildcfg.GOOS == "linux"
+	if standalone {
+		walk.MarkNoGCConstructors(typecheck.Target.Funcs)
+	}
+
 	// Interleaved devirtualization and inlining.
 	base.Timer.Start("fe", "devirtualize-and-inline")
 	interleaved.DevirtualizeAndInlinePackage(typecheck.Target, profile)
@@ -281,6 +289,9 @@ func Main(archInit func(*ssagen.ArchInfo)) {
 	symABIs.GenABIWrappers()
 
 	deadlocals.Funcs(typecheck.Target.Funcs)
+	if standalone {
+		walk.LowerNoGCConstructors(typecheck.Target.Funcs)
+	}
 
 	// Escape analysis.
 	// Required for moving heap allocations onto stack,

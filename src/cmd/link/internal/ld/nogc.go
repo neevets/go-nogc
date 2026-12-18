@@ -97,7 +97,7 @@ func standaloneText(name string) bool {
 		"runtime.memclrNoHeapPointers", "runtime.memequal", "runtime.memequal64",
 		"runtime.strequal", "memeqbody",
 		"runtime.gwrite", "runtime.write1", "runtime.printlock", "runtime.printunlock",
-		"runtime.printint", "runtime.printuint", "runtime.printstring", "runtime.printnl",
+		"runtime.printint", "runtime.printuint", "runtime.printsp", "runtime.printstring", "runtime.printnl",
 		"internal/strconv.RuntimeFormatBase10", "internal/strconv.formatBase10":
 		return true
 	}

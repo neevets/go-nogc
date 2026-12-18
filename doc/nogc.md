@@ -267,7 +267,8 @@ wall time divided by total operations across workers. It cannot establish tail l
 
 The [standalone packet audit](nogc-audit.md) now passes on Linux/amd64.
 Keep both its normal and standalone controls in regression testing.
-Before broadening the subset, measure live mappings and cached bytes
-directly and implement an explicit policy for synchronous faults.
-Returning a borrowed buffer or sending one to another goroutine still
-requires a lifetime and ownership design.
+The [mapping audit](nogc-audit.md#mapping-accounting-and-faults) now checks
+the balances on normal and panic exits. Simple byte constructors can
+[return a view](nogc-audit.md#returning-a-byte-slice-on-linuxamd64) to
+their direct caller. More general control flow, ownership across multiple
+callers and channel transfers need separate lifetime rules.
