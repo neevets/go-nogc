@@ -151,6 +151,12 @@ var initSigmask sigset
 
 // The main goroutine.
 func main() {
+	if goexperiment.NoGC {
+		// Only static initialization is supported. The linker checks this.
+		main_main()
+		exit(0)
+		return
+	}
 	mp := getg().m
 
 	// Racectx of m0->g0 is used only as the parent of the main goroutine.
@@ -842,6 +848,12 @@ func getGodebugEarly() (string, bool) {
 //
 // The new G calls runtime·main.
 func schedinit() {
+	if goexperiment.NoGC {
+		// Linux/amd64 has 4 KiB base pages. The entry stub set up g0,
+		// its stack bounds and TLS. No M, P or collector workers are started.
+		physPageSize = 4096
+		return
+	}
 	lockInit(&sched.lock, lockRankSched)
 	lockInit(&sched.sysmonlock, lockRankSysmon)
 	lockInit(&sched.deferlock, lockRankDefer)

@@ -127,7 +127,8 @@ func ParseGOEXPERIMENT(goos, goarch, goexp string) (*ExperimentFlags, error) {
 				continue
 			}
 			val := true
-			if strings.HasPrefix(f, "no") {
+			// "nogc" names a target in its own right. "nonogc" disables it.
+			if f != "nogc" && strings.HasPrefix(f, "no") {
 				f, val = f[2:], false
 			}
 			set, ok := names[f]
@@ -138,6 +139,9 @@ func ParseGOEXPERIMENT(goos, goarch, goexp string) (*ExperimentFlags, error) {
 		}
 	}
 
+	if flags.NoGC && (goos != "linux" || goarch != "amd64") {
+		return nil, fmt.Errorf("GOEXPERIMENT=nogc requires linux/amd64, got %s/%s", goos, goarch)
+	}
 	if regabiAlwaysOn {
 		flags.RegabiWrappers = true
 		flags.RegabiArgs = true

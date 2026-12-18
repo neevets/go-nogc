@@ -7,6 +7,7 @@ package runtime
 import (
 	"internal/abi"
 	"internal/goarch"
+	"internal/goexperiment"
 	"internal/runtime/atomic"
 	"internal/runtime/sys"
 	"internal/stringslite"
@@ -209,6 +210,10 @@ func panicBounds() // in asm_GOARCH.s files, called from generated code
 func panicExtend() // in asm_GOARCH.s files, called from generated code (on 32-bit archs)
 
 func panicBounds64(pc uintptr, regs *[16]int64) { // called from panicBounds on 64-bit archs
+	if goexperiment.NoGC {
+		nogcPanic()
+		return
+	}
 	f := findfunc(pc)
 	v := pcdatavalue(f, abi.PCDATA_PanicBounds, pc-1)
 
@@ -303,6 +308,10 @@ var shiftError = error(errorString("negative shift amount"))
 
 //go:yeswritebarrierrec
 func panicshift() {
+	if goexperiment.NoGC {
+		nogcPanic()
+		return
+	}
 	panicCheck1(sys.GetCallerPC(), "negative shift amount")
 	panic(shiftError)
 }
@@ -311,6 +320,10 @@ var divideError = error(errorString("integer divide by zero"))
 
 //go:yeswritebarrierrec
 func panicdivide() {
+	if goexperiment.NoGC {
+		nogcPanic()
+		return
+	}
 	panicCheck2("integer divide by zero")
 	panic(divideError)
 }
@@ -318,6 +331,10 @@ func panicdivide() {
 var overflowError = error(errorString("integer overflow"))
 
 func panicoverflow() {
+	if goexperiment.NoGC {
+		nogcPanic()
+		return
+	}
 	panicCheck2("integer overflow")
 	panic(overflowError)
 }
@@ -652,10 +669,33 @@ func popDefer(gp *g) {
 	mp, pp = nil, nil
 }
 
+// nogcRunDefers drains stack records for one returning frame, or the
+// whole stack on an unrecovered panic. Unlink before invoking the callback
+// so a second panic cannot invoke the same cleanup twice.
+//
+//go:noinline
+func nogcRunDefers(sp uintptr) {
+	gp := getg()
+	for d := gp._defer; d != nil && (sp == 0 || d.sp == sp); d = gp._defer {
+		*(*uintptr)(unsafe.Pointer(&gp._defer)) = uintptr(unsafe.Pointer(d.link))
+		d.fn()
+	}
+}
+
+func nogcPanic() {
+	nogcRunDefers(0)
+	print("panic: standalone Go program terminated\n")
+	exit(2)
+}
+
 // deferreturn runs deferred functions for the caller's frame.
 // The compiler inserts a call to this at the end of any
 // function which calls defer.
 func deferreturn() {
+	if goexperiment.NoGC {
+		nogcRunDefers(sys.GetCallerSP())
+		return
+	}
 	var p _panic
 	p.deferreturn = true
 
@@ -807,6 +847,10 @@ var panicnil = &godebugInc{name: "panicnil"}
 //
 //go:linkname gopanic
 func gopanic(e any) {
+	if goexperiment.NoGC {
+		nogcPanic()
+		return
+	}
 	if e == nil {
 		if debug.panicnil.Load() != 1 {
 			e = new(PanicNilError)
@@ -1234,6 +1278,10 @@ func cgroup_throw(s string) {
 //go:linkname throw
 //go:nosplit
 func throw(s string) {
+	if goexperiment.NoGC {
+		exit(2)
+		return
+	}
 	// Everything throw does should be recursively nosplit so it
 	// can be called even when it's unsafe to grow the stack.
 	systemstack(func() {

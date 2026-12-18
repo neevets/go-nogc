@@ -4,7 +4,10 @@
 
 package runtime
 
-import "unsafe"
+import (
+	"internal/goexperiment"
+	"unsafe"
+)
 
 // OS memory management abstraction layer
 //
@@ -47,6 +50,9 @@ import "unsafe"
 //
 //go:nosplit
 func sysAlloc(n uintptr, sysStat *sysMemStat, vmaName string) unsafe.Pointer {
+	if goexperiment.NoGC {
+		return sysAllocOS(n, vmaName)
+	}
 	sysStat.add(int64(n))
 	gcController.mappedReady.Add(int64(n))
 	p := sysAllocOS(n, vmaName)
@@ -125,6 +131,10 @@ func sysHugePageCollapse(v unsafe.Pointer, n uintptr) {
 //
 //go:nosplit
 func sysFree(v unsafe.Pointer, n uintptr, sysStat *sysMemStat) {
+	if goexperiment.NoGC {
+		sysFreeOS(v, n)
+		return
+	}
 	// When using ASAN leak detection, the memory being freed is known by
 	// the sanitizer. We need to unregister it so it's not accessed by it.
 	//

@@ -8,7 +8,10 @@
 
 package runtime
 
-import "unsafe"
+import (
+	"internal/goexperiment"
+	"unsafe"
+)
 
 // _cgo_mmap is filled in by runtime/cgo when it is linked into the
 // program, so it is only non-nil when using cgo.
@@ -29,7 +32,7 @@ var _cgo_munmap unsafe.Pointer
 //
 //go:nosplit
 func mmap(addr unsafe.Pointer, n uintptr, prot, flags, fd int32, off uint32) (unsafe.Pointer, int) {
-	if _cgo_mmap != nil {
+	if !goexperiment.NoGC && _cgo_mmap != nil {
 		// Make ret a uintptr so that writing to it in the
 		// function literal does not trigger a write barrier.
 		// A write barrier here could break because of the way
@@ -48,7 +51,7 @@ func mmap(addr unsafe.Pointer, n uintptr, prot, flags, fd int32, off uint32) (un
 }
 
 func munmap(addr unsafe.Pointer, n uintptr) {
-	if _cgo_munmap != nil {
+	if !goexperiment.NoGC && _cgo_munmap != nil {
 		systemstack(func() { callCgoMunmap(addr, n) })
 		return
 	}

@@ -5,6 +5,7 @@
 package runtime
 
 import (
+	"internal/goexperiment"
 	"internal/strconv"
 	"unsafe"
 )
@@ -67,6 +68,9 @@ var debuglock mutex
 // For both these reasons, let a thread acquire the printlock 'recursively'.
 
 func printlock() {
+	if goexperiment.NoGC {
+		return
+	}
 	mp := getg().m
 	mp.locks++ // do not reschedule between printlock++ and lock(&debuglock).
 	mp.printlock++
@@ -77,6 +81,9 @@ func printlock() {
 }
 
 func printunlock() {
+	if goexperiment.NoGC {
+		return
+	}
 	mp := getg().m
 	mp.printlock--
 	if mp.printlock == 0 {
@@ -88,6 +95,20 @@ func printunlock() {
 // or else standard error.
 func gwrite(b []byte) {
 	if len(b) == 0 {
+		return
+	}
+	if goexperiment.NoGC {
+		for len(b) > 0 {
+			n := write1(2, unsafe.Pointer(&b[0]), int32(min(len(b), 1<<30)))
+			if n == -4 {
+				continue
+			} // EINTR
+			if n <= 0 {
+				exit(74)
+				return
+			}
+			b = b[n:]
+		}
 		return
 	}
 	recordForPanic(b)

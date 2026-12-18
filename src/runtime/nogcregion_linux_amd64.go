@@ -5,6 +5,7 @@
 package runtime
 
 import (
+	"internal/goexperiment"
 	"internal/runtime/atomic"
 	"unsafe"
 )
@@ -13,6 +14,14 @@ import (
 // Each entry owns one complete mapping. Larger mappings are never cached.
 // No Go pointer is stored in either a mapping or its metadata.
 var nogcRegionFree [3][4]atomic.Uintptr
+
+// The standalone backend does not initialize memstats or the GC pacer.
+func nogcMappingStat() *sysMemStat {
+	if goexperiment.NoGC {
+		return nil
+	}
+	return &memstats.other_sys
+}
 
 func nogcMappingSize(capacity int) (uintptr, int) {
 	switch {
@@ -75,7 +84,7 @@ func nogcRegionSliceOS(length, capacity int, state *[3]int) unsafe.Pointer {
 		}
 	}
 	// sysAlloc returns zeroed pages. Do not silently use mallocgc on failure.
-	p := sysAlloc(size, &memstats.other_sys, "nogc byte buffers")
+	p := sysAlloc(size, nogcMappingStat(), "nogc byte buffers")
 	if p == nil {
 		throw("out of memory allocating nogc byte buffer")
 	}
@@ -97,5 +106,5 @@ func nogcRegionReleaseOS(state *[3]int) {
 			}
 		}
 	}
-	sysFree(unsafe.Pointer(addr), size, &memstats.other_sys)
+	sysFree(unsafe.Pointer(addr), size, nogcMappingStat())
 }

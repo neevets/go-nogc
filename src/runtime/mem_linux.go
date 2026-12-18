@@ -5,6 +5,7 @@
 package runtime
 
 import (
+	"internal/goexperiment"
 	"internal/runtime/atomic"
 	"unsafe"
 )
@@ -20,6 +21,12 @@ const (
 //go:nosplit
 func sysAllocOS(n uintptr, vmaName string) unsafe.Pointer {
 	p, err := mmap(nil, n, _PROT_READ|_PROT_WRITE, _MAP_ANON|_MAP_PRIVATE, -1, 0)
+	if goexperiment.NoGC {
+		if err != 0 {
+			return nil
+		}
+		return p
+	}
 	if err != 0 {
 		if err == _EACCES {
 			print("runtime: mmap: access denied\n")

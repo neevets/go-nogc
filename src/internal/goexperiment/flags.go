@@ -55,6 +55,9 @@ package goexperiment
 //
 // If you change this struct definition, run "go generate".
 type Flags struct {
+	// NoGC selects the single-thread, bounded-stack Linux/amd64 target.
+	NoGC bool
+
 	FieldTrack        bool
 	PreemptibleLoops  bool
 	StaticLockRanking bool

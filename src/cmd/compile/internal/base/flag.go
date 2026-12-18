@@ -218,6 +218,15 @@ func ParseFlags() {
 		Flag.CompilingRuntime = true
 	}
 
+	// Do not impose the application subset on the runtime or its
+	// internal support packages. The linker will independently check the
+	// reachable subset, including standard library code.
+	if buildcfg.Experiment.NoGC && !Flag.Std {
+		Debug.NoGCStack, Debug.NoGCRegion, Debug.NoGCStrict = 1, 2, 2
+		// The single fixed stack uses a linked list of stack defer records.
+		Debug.NoOpenDefer = 1
+		Debug.ConcurrentOk = false
+	}
 	Ctxt.Std = Flag.Std
 
 	// Three inputs govern loop iteration variable rewriting, hash, experiment, flag.

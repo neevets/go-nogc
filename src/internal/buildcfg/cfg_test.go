@@ -163,3 +163,30 @@ func TestIsFIPSVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestNoGCExperiment(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want bool
+	}{
+		{"", false}, {"none", false}, {"nogc", true}, {"none,nogc", true},
+		{"nogc,none", false}, {"nogc,nonogc", false},
+	} {
+		f, err := ParseGOEXPERIMENT("linux", "amd64", tc.in)
+		if err != nil || f.NoGC != tc.want {
+			t.Fatalf("ParseGOEXPERIMENT(%q) = %v, %v", tc.in, f, err)
+		}
+		again, err := ParseGOEXPERIMENT("linux", "amd64", f.String())
+		if err != nil || again.Flags != f.Flags {
+			t.Fatalf("cannot round trip %q as %q", tc.in, f.String())
+		}
+		if tc.in == "nogc" && f.String() != "nogc" {
+			t.Fatal("missing experiment in build cache key")
+		}
+	}
+	for _, target := range [][2]string{{"linux", "arm64"}, {"darwin", "amd64"}, {"windows", "amd64"}} {
+		if _, err := ParseGOEXPERIMENT(target[0], target[1], "nogc"); err == nil {
+			t.Errorf("accepted nogc on %v", target)
+		}
+	}
+}

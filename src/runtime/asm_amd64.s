@@ -595,6 +595,13 @@ TEXT runtime·switchToCrashStack0<ABIInternal>(SB), NOSPLIT, $0-8
 // calling the scheduler calling newm calling gc), so we must
 // record an argument size. For that purpose, it has no arguments.
 TEXT runtime·morestack(SB),NOSPLIT|NOFRAME,$0-0
+#ifdef GOEXPERIMENT_nogc
+	// The standalone stack is bounded. Even a Go call here might overflow.
+	MOVL	$231, AX // Linux exit_group
+	MOVL	$70, DI
+	SYSCALL
+	INT	$3
+#else
 	// Cannot grow scheduler stack (m->g0).
 	get_tls(CX)
 	MOVQ	g(CX), DI     // DI = g
@@ -650,6 +657,7 @@ nosecret:
 	CALL	runtime·newstack(SB)
 	CALL	runtime·abort(SB)	// crash if newstack returns
 	RET
+#endif
 
 // morestack but not preserving ctxt.
 TEXT runtime·morestack_noctxt(SB),NOSPLIT,$0
