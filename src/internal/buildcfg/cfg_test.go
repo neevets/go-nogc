@@ -184,7 +184,10 @@ func TestNoGCExperiment(t *testing.T) {
 			t.Fatal("missing experiment in build cache key")
 		}
 	}
-	for _, target := range [][2]string{{"linux", "arm64"}, {"darwin", "amd64"}, {"windows", "amd64"}} {
+	if f, err := ParseGOEXPERIMENT("windows", "amd64", "nogc"); err != nil || !f.NoGC {
+		t.Fatalf("standalone Windows console: %v, %v", f, err)
+	}
+	for _, target := range [][2]string{{"linux", "arm64"}, {"darwin", "amd64"}, {"windows", "arm64"}, {"windows", "386"}} {
 		if _, err := ParseGOEXPERIMENT(target[0], target[1], "nogc"); err == nil {
 			t.Errorf("accepted nogc on %v", target)
 		}

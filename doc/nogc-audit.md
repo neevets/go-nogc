@@ -43,7 +43,8 @@ limit via `ulimit -v` and unstripped Go executables.
 
 1. **Build configuration.** [buildcfg](../src/internal/buildcfg/exp.go)
    recognizes the literal `nogc` before applying the `no` prefix rule.
-   `nonogc` turns it off. Other OS and architecture pairs fail early.
+   `nonogc` turns it off. Only Linux/amd64 and the Windows/amd64 console
+   target are recognized. Other OS and architecture pairs fail early.
    The canonical experiment string participates in the existing Go build
    cache keys. The audit checks three distinct `internal/goexperiment`
    build IDs in one cache. The go command rejects a tag-only selection,
@@ -121,7 +122,8 @@ passed in both modes.
 
 The [comparison script](../src/cmd/compile/internal/test/testdata/nogc/compare.py)
 uses the same unmodified source and unstripped binaries for both builds.
-One run on the build host gave the following results.
+One run at commit `b84513f6`, before the signal-stack and mapping
+instrumentation work, gave the following results.
 
 | Target | File bytes | RSS at println | Threads | Median launch to exit |
 | --- | ---: | ---: | ---: | ---: |
@@ -232,3 +234,37 @@ unwinding or a debug balance report. Standard panic values and stack traces are 
 
 A clean final balance cannot prove the absence of a premature release.
 Keep the alias and zeroing tests when introducing caller-owned storage.
+
+## Windows console probe
+
+Windows/amd64 supports a narrow console target for an import-free
+[Hello World](../src/cmd/compile/internal/test/testdata/nogc/hello/main.go).
+Build the fork with an ordinary host compiler. From the root on Linux,
+run the following commands.
+
+```sh
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOEXPERIMENT=nogc ./bin/go build \
+  -trimpath -ldflags="-s -w -buildid=" -o hello.exe \
+  src/cmd/compile/internal/test/testdata/nogc/hello/main.go
+sh src/cmd/compile/internal/test/testdata/nogc/windows.sh
+```
+
+From PowerShell in the output directory run `.\hello.exe`. Go's built-in
+`println` sends `Hello, World!` and a newline to standard error.
+
+The [Windows entry stub](../src/runtime/rt0_windows_amd64.s) keeps the
+OS thread stack, reserves 16 KiB in a 64 KiB window, establishes TLS
+and calls the standalone Go entry. The linker checks the Win64 calls
+against the import load and the exact assembly helper. The console uses
+only `TlsAlloc`, `GetStdHandle`, `WriteFile` and `ExitProcess` from
+`kernel32.dll`. Windows uses the compiler's stack path. The Linux pool
+overflow backend, caller-owned constructor pass, mapping statistics and
+signal handler are unavailable. Dynamic unbounded byte slices fail strict
+compilation.
+
+The [cross-build check](../src/cmd/compile/internal/test/testdata/nogc/windows.sh)
+uses GNU binutils to check the PE32+ console header, imports, and identical
+`.text` contents in the symbol-bearing and stripped links. It checks the
+symbol table and disassembly for collector and heap paths. The verified
+release was 12,800 bytes. Wine was unavailable on the Linux build host,
+so native Windows console behavior remains unverified.

@@ -850,7 +850,7 @@ func getGodebugEarly() (string, bool) {
 // The new G calls runtime·main.
 func schedinit() {
 	if goexperiment.NoGC {
-		// Linux/amd64 has 4 KiB base pages. The entry stub set up g0,
+		// Both amd64 targets use 4 KiB base pages. The entry stub set up g0,
 		// its stack bounds and TLS. No M, P or collector workers are started.
 		physPageSize = 4096
 		return

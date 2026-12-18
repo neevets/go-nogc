@@ -55,7 +55,7 @@ package goexperiment
 //
 // If you change this struct definition, run "go generate".
 type Flags struct {
-	// NoGC selects the single-thread, bounded-stack Linux/amd64 target.
+	// NoGC selects the bounded-stack amd64 target on Linux or Windows.
 	NoGC bool
 
 	FieldTrack        bool

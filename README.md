@@ -7,6 +7,8 @@ Ordinary builds retain the Go collector. On Linux/amd64, `GOEXPERIMENT=nogc`
 builds a [standalone packet executable](doc/nogc-audit.md) with one thread,
 a fixed stack and no collector code. The prototype accepts a narrow,
 import-free subset of Go and rejects unsupported runtime paths at link time.
+Windows/amd64 has a separate [console-only target](doc/nogc-audit.md#windows-console-probe)
+for the import-free Hello World example.
 
 [Build the fork, run the tests and reproduce the measurements](doc/nogc.md)
 

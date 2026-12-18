@@ -17,13 +17,18 @@ import (
 // the absence of a few known GC entry points.
 func (d *deadcodePass) checkStandalone() {
 	ctxt, ldr := d.ctxt, d.ldr
-	if ctxt.BuildMode != BuildModeExe || !ctxt.IsInternal() || iscgo || d.dynlink || *flagEntrySymbol != "_rt0_amd64_linux" {
-		Exitf("nogc: require internal linking, a static executable and the linux/amd64 entry point")
+	entry, stack := "_rt0_amd64_linux", "runtime.nogcStack"
+	if ctxt.IsWindows() {
+		entry, stack = "_rt0_amd64_windows", "runtime.wintls"
+	}
+	exe := ctxt.BuildMode == BuildModeExe || (ctxt.IsWindows() && ctxt.BuildMode == BuildModePIE)
+	if !exe || !ctxt.IsInternal() || iscgo || d.dynlink || *flagEntrySymbol != entry {
+		Exitf("nogc: require internal linking, an executable and the %s entry point", entry)
 	}
 	if s := ctxt.mainInittasks; s != 0 && ldr.SymSize(s) != 0 {
 		Exitf("nogc: dynamic package initialization is unsupported")
 	}
-	if s := ldr.Lookup("runtime.nogcStack", 0); s == 0 || !ldr.AttrReachable(s) {
+	if s := ldr.Lookup(stack, 0); s == 0 || !ldr.AttrReachable(s) {
 		Exitf("nogc: missing standalone runtime stack")
 	}
 	fail := func(s loader.Sym, reason string) {
@@ -59,12 +64,15 @@ func (d *deadcodePass) checkStandalone() {
 		} else if !standaloneText(name) && unchecked == 0 {
 			unchecked = s
 		}
-		// amd64 emits R_CALLIND for register calls. The sole permitted
-		// indirect site consumes stack records checked by the compiler.
+		// amd64 marks register calls with R_CALLIND. Accept the stack
+		// callback and tightly scoped calls to imported Win64 functions.
 		relocs := ldr.Relocs(s)
 		callback := name == "runtime.nogcRunDefers" && ldr.SymPkg(s) == "runtime"
 		for j := 0; j < relocs.Count(); j++ {
 			if relocs.At(j).Type() == objabi.R_CALLIND {
+				if ctxt.IsWindows() && ldr.SymPkg(s) == "runtime" && winConsoleCall(ldr, s, j) {
+					continue
+				}
 				if !callback && indirect == 0 {
 					indirect = s
 				}
@@ -84,7 +92,9 @@ func (d *deadcodePass) checkStandalone() {
 // code, including assembler helpers, must be reviewed before admission.
 func standaloneText(name string) bool {
 	switch name {
-	case "go:textfipsstart", "go:textfipsend",
+	case "_rt0_amd64_windows", "runtime.wintls", "runtime.nogcWindowsExit",
+		"runtime.nogcExitCode", "runtime.nogcWindowsWrite",
+		"go:textfipsstart", "go:textfipsend",
 		"_rt0_amd64_linux", "runtime.settls", "runtime.schedinit", "runtime.main",
 		"runtime.morestack", "runtime.morestack_noctxt", "runtime.exit", "runtime.unreachableMethod",
 		"runtime.deferprocStack", "runtime.deferreturn", "runtime.nogcRunDefers",
@@ -100,6 +110,32 @@ func standaloneText(name string) bool {
 		"runtime.printint", "runtime.printuint", "runtime.printsp", "runtime.printstring", "runtime.printnl",
 		"internal/strconv.RuntimeFormatBase10", "internal/strconv.formatBase10":
 		return true
+	}
+	return false
+}
+
+// winConsoleCall checks MOVQ <import>(SB), AX followed immediately by
+// CALL AX in the three audited Windows assembly helpers.
+func winConsoleCall(ldr *loader.Loader, s loader.Sym, index int) bool {
+	if index == 0 {
+		return false
+	}
+	rs := ldr.Relocs(s)
+	load, call := rs.At(index-1), rs.At(index)
+	off := int(call.Off())
+	code := ldr.Data(s)
+	if load.Type() != objabi.R_PCREL || load.Off()+4 != call.Off() || off < 7 ||
+		off+2 > len(code) || string(code[off-7:off-4]) != "\x48\x8b\x05" || string(code[off:off+2]) != "\xff\xd0" {
+		return false
+	}
+	imported := ldr.SymName(load.Sym())
+	switch ldr.SymName(s) {
+	case "runtime.wintls":
+		return imported == "runtime._TlsAlloc"
+	case "runtime.nogcExitCode":
+		return imported == "runtime._ExitProcess"
+	case "runtime.nogcWindowsWrite":
+		return imported == "runtime._GetStdHandle" || imported == "runtime._WriteFile"
 	}
 	return false
 }

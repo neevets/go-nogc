@@ -6,6 +6,7 @@ package runtime
 
 import (
 	"internal/abi"
+	"internal/goexperiment"
 	"internal/runtime/atomic"
 	"internal/runtime/sys"
 	"internal/runtime/syscall/windows"
@@ -543,8 +544,18 @@ func goenvs() {
 // exiting is set to non-zero when the process is exiting.
 var exiting uint32
 
+// The standalone console entry bypasses scheduler-dependent stdcall.
+func nogcWindowsExit(code int32)
+
+//go:noescape
+func nogcWindowsWrite(buf unsafe.Pointer, n int32) int32
+
 //go:nosplit
 func exit(code int32) {
+	if goexperiment.NoGC {
+		nogcWindowsExit(code)
+		return
+	}
 	// Disallow thread suspension for preemption. Otherwise,
 	// ExitProcess and SuspendThread can race: SuspendThread
 	// queues a suspension request for this thread, ExitProcess
@@ -560,6 +571,9 @@ func exit(code int32) {
 //
 //go:nosplit
 func write1(fd uintptr, buf unsafe.Pointer, n int32) int32 {
+	if goexperiment.NoGC {
+		return nogcWindowsWrite(buf, n)
+	}
 	const (
 		_STD_OUTPUT_HANDLE = ^uintptr(10) // -11
 		_STD_ERROR_HANDLE  = ^uintptr(11) // -12

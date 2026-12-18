@@ -229,7 +229,13 @@ func ParseFlags() {
 	// internal support packages. The linker will independently check the
 	// reachable subset, including standard library code.
 	if buildcfg.Experiment.NoGC && (!Flag.Std || Ctxt.Pkgpath == "main") {
-		Debug.NoGCStack, Debug.NoGCRegion, Debug.NoGCStrict = 1, 2, 2
+		Debug.NoGCStack, Debug.NoGCStrict = 1, 2
+		if buildcfg.GOOS == "linux" {
+			Debug.NoGCRegion = 2
+		} else {
+			// The Windows console target has no region mapping backend.
+			Debug.NoGCRegion = 0
+		}
 		// The single fixed stack uses a linked list of stack defer records.
 		Debug.NoOpenDefer = 1
 		Debug.ConcurrentOk = false

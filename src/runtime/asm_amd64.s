@@ -597,10 +597,15 @@ TEXT runtime·switchToCrashStack0<ABIInternal>(SB), NOSPLIT, $0-8
 TEXT runtime·morestack(SB),NOSPLIT|NOFRAME,$0-0
 #ifdef GOEXPERIMENT_nogc
 	// The standalone stack is bounded. Even a Go call here might overflow.
+#ifdef GOOS_windows
+	MOVL	$70, CX
+	JMP	runtime·nogcExitCode(SB)
+#else
 	MOVL	$231, AX // Linux exit_group
 	MOVL	$70, DI
 	SYSCALL
 	INT	$3
+#endif
 #else
 	// Cannot grow scheduler stack (m->g0).
 	get_tls(CX)

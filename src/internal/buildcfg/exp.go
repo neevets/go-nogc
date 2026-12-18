@@ -139,8 +139,8 @@ func ParseGOEXPERIMENT(goos, goarch, goexp string) (*ExperimentFlags, error) {
 		}
 	}
 
-	if flags.NoGC && (goos != "linux" || goarch != "amd64") {
-		return nil, fmt.Errorf("GOEXPERIMENT=nogc requires linux/amd64, got %s/%s", goos, goarch)
+	if flags.NoGC && (goarch != "amd64" || (goos != "linux" && goos != "windows")) {
+		return nil, fmt.Errorf("GOEXPERIMENT=nogc requires linux/amd64 or windows/amd64, got %s/%s", goos, goarch)
 	}
 	if regabiAlwaysOn {
 		flags.RegabiWrappers = true
