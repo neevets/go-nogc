@@ -26,7 +26,8 @@ func Walk(fn *ir.Func) {
 	// Build pre-walk analysis caches with a single AST traversal.
 	// (At some point, it might be worthwhile to have a walkState structure
 	// that gets passed everywhere where things like this can go.)
-	analyzePreWalk(fn)
+	var oracle ir.ReassignOracle
+	analyzePreWalk(fn, &oracle)
 	defer func() {
 		staticValues = nil
 		shapeConvSources = nil
@@ -39,6 +40,9 @@ func Walk(fn *ir.Func) {
 		planByteRegions(fn)
 	}
 
+	if base.Debug.NoGCReport != 0 || base.Debug.NoGCStrict != 0 {
+		checkByteStorage(fn, &oracle)
+	}
 	errorsBefore := base.Errors()
 	order(fn)
 	if base.Errors() > errorsBefore {
@@ -470,8 +474,7 @@ var shapeConvSources map[*ir.Name]*types.Type
 // ir.StaticValue in the middle of walk because they don't currently
 // handle transformed assignments (e.g., will complain about
 // 'RHS == nil'). So we build these maps before walk begins.
-func analyzePreWalk(fn *ir.Func) {
-	ro := &ir.ReassignOracle{}
+func analyzePreWalk(fn *ir.Func, ro *ir.ReassignOracle) {
 	ro.Init(fn)
 	sv := make(map[ir.Node]ir.Node)
 	scs := make(map[*ir.Name]*types.Type)

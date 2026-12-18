@@ -5,7 +5,10 @@
 package walk
 
 import (
+	"fmt"
+
 	"cmd/compile/internal/base"
+	"cmd/compile/internal/escape"
 	"cmd/compile/internal/ir"
 	"cmd/compile/internal/types"
 )
@@ -67,4 +70,70 @@ func byteCapacityBound(n ir.Node) int64 {
 		return bound
 	}
 	return 0
+}
+
+// Keep diagnostics and lowering on the same small-buffer threshold.
+func makeStackThreshold(n *ir.MakeExpr) int64 {
+	limit := int64(base.Debug.VariableMakeThreshold)
+	if byteRegionTokens[n] != nil && limit == 32 && ir.MaxImplicitStackVarSize >= 64 {
+		return 64
+	}
+	return limit
+}
+
+// Check the original sites before order rewrites expressions or fuses
+// make and copy. A proven bound applies only when lowering uses its guard.
+func checkByteStorage(fn *ir.Func, ro *ir.ReassignOracle) {
+	ir.Visit(fn, func(node ir.Node) {
+		n, ok := node.(*ir.MakeExpr)
+		if !ok || n.Op() != ir.OMAKESLICE || !n.Type().Elem().IsKind(types.TUINT8) {
+			return
+		}
+		reason := byteHeapRisk(n, ro)
+		if reason == "" {
+			return
+		}
+		if base.Debug.NoGCStrict != 0 {
+			base.ErrorfAt(n.Pos(), 0, "nogcstrict: %s: possible heap backing for %v: %s", ir.FuncName(fn), n, reason)
+		} else {
+			base.WarnfAt(n.Pos(), "nogc: %s: possible heap fallback: %s", ir.FuncName(fn), reason)
+		}
+	})
+}
+
+func byteHeapRisk(n *ir.MakeExpr, ro *ir.ReassignOracle) string {
+	if n.Esc() != ir.EscNone {
+		if why := escape.HeapAllocReason(n); why != "" {
+			return why
+		}
+		return "backing array escapes the function or iteration"
+	}
+	capacity := n.Cap
+	if capacity == nil {
+		capacity = n.Len
+	}
+	if ir.IsSmallIntConst(capacity) {
+		return ""
+	}
+	bound := byteCapacityBound(ro.StaticValue(capacity))
+	limit := makeStackThreshold(n)
+	if chosen := byteSliceBounds[n]; chosen != 0 {
+		limit = chosen
+	}
+	if base.Flag.N != 0 || base.VariableMakeHash != nil {
+		limit = 0
+	}
+	if bound > 0 && bound <= limit {
+		return ""
+	}
+	if byteRegionTokens[n] != nil {
+		if bound > 0 && bound <= 65536 {
+			return "region pool exhaustion or contention"
+		}
+		return "capacity may exceed 65536 bytes or region pool may be exhausted or contended"
+	}
+	if limit <= 0 {
+		return "dynamic stack path unavailable and no region selected"
+	}
+	return fmt.Sprintf("capacity not proven within %d stack bytes and no region selected", limit)
 }

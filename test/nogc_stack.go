@@ -26,11 +26,11 @@ func sized(n, m int) byte {
 }
 
 func escape(n int) []byte {
-	return make([]byte, n&2047) // ERROR "nogc: escape: .*escapes" "nogc: escape: possible allocation via runtime.makeslice"
+	return make([]byte, n&2047) // ERROR "nogc: escape: make.*: escapes" "nogc: escape: possible allocation via runtime.makeslice" "possible heap fallback: backing array escapes"
 }
 
 func unbounded(n int) byte {
-	b := make([]byte, n) // ERROR "nogc: unbounded: .*local byte region candidate" "nogc: unbounded: possible allocation via runtime.makeslice"
+	b := make([]byte, n) // ERROR "nogc: unbounded: .*local byte region candidate" "nogc: unbounded: possible allocation via runtime.makeslice" "possible heap fallback: capacity not proven within 32 stack bytes"
 	return b[0]
 }
 
@@ -39,19 +39,19 @@ func reassigned(n, m int) byte {
 	if m > 0 {
 		size = m
 	}
-	b := make([]byte, size) // ERROR "nogc: reassigned: .*local byte region candidate" "nogc: reassigned: possible allocation via runtime.makeslice"
+	b := make([]byte, size) // ERROR "nogc: reassigned: .*local byte region candidate" "nogc: reassigned: possible allocation via runtime.makeslice" "possible heap fallback: capacity not proven within 32 stack bytes"
 	return b[0]
 }
 
 func over(n int) byte {
-	b := make([]byte, n&8191) // ERROR "nogc: over: .*local byte region candidate" "nogc: over: possible allocation via runtime.makeslice"
+	b := make([]byte, n&8191) // ERROR "nogc: over: .*local byte region candidate" "nogc: over: possible allocation via runtime.makeslice" "possible heap fallback: capacity not proven within 32 stack bytes"
 	return b[0]
 }
 
 func budget(n, m, v int) byte {
 	a := make([]byte, n&2047) // ERROR "nogc: budget: .*local byte region candidate" "nogc: budget: bounded stack buffer: 2047 bytes"
 	b := make([]byte, m&2047) // ERROR "nogc: budget: .*local byte region candidate" "nogc: budget: bounded stack buffer: 2047 bytes"
-	c := make([]byte, v&255)  // ERROR "nogc: budget: .*local byte region candidate" "nogc: budget: possible allocation via runtime.makeslice"
+	c := make([]byte, v&255)  // ERROR "nogc: budget: .*local byte region candidate" "nogc: budget: possible allocation via runtime.makeslice" "possible heap fallback: capacity not proven within 32 stack bytes"
 	return a[0] + b[0] + c[0]
 }
 
@@ -62,6 +62,6 @@ func notBytes(n int) int {
 
 //go:nosplit
 func noSplit(n int) byte {
-	b := make([]byte, n&2047) // ERROR "nogc: noSplit: .*local byte region candidate" "nogc: noSplit: possible allocation via runtime.makeslice"
+	b := make([]byte, n&2047) // ERROR "nogc: noSplit: .*local byte region candidate" "nogc: noSplit: possible allocation via runtime.makeslice" "possible heap fallback: capacity not proven within 32 stack bytes"
 	return b[0]
 }

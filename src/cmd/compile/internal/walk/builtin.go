@@ -482,11 +482,7 @@ func walkMakeSlice(n *ir.MakeExpr, init *ir.Nodes) ir.Node {
 		// } else {
 		//     slice = makeslice(elemType, len, cap)
 		// }
-		maxStackSize := int64(base.Debug.VariableMakeThreshold)
-		if byteRegionTokens[n] != nil && maxStackSize == 32 && ir.MaxImplicitStackVarSize >= 64 {
-			// Cover the first cache line without acquiring shared storage.
-			maxStackSize = 64
-		}
+		maxStackSize := makeStackThreshold(n)
 		var bound int64
 		if byteSliceBounds != nil {
 			bound = byteSliceBounds[n]
