@@ -34,6 +34,7 @@ TEXT _rt0_amd64_linux(SB),NOSPLIT,$-8
 	MOVQ	CX, g_stackguard0(R14)
 	MOVQ	CX, g_stackguard1(R14)
 	PXOR	X15, X15
+	CALL	runtime·nogcInstallSignals(SB)
 	CALL	runtime·schedinit<ABIInternal>(SB)
 	CALL	runtime·main<ABIInternal>(SB)
 	INT	$3

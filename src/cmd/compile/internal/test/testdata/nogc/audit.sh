@@ -148,6 +148,27 @@ for mode in return panic repanic bounds negative stack oom; do
     echo "$mode exit=$rc"
 done
 
+# Per batch, 256 small and eight large slots, with 257 + 9 + 9 + 2
+# mapping loans. Twelve warm cache entries survive each complete batch.
+# observe takes one last cached mapping. Finish must drain all twelve.
+balance='nogcstats slots=33792 releases=33792 mmap=33932 hits=1525 returns=1537 munmap=33932 peak=1576960 live=0 cached=0'
+for mode in return panic repanic negative bounds; do
+    standalone build -tags=nogcstats -ldflags="-X=main.mode=$mode" -o "$tmp/stats" "$dir/standalone/cleanup.go"
+    rc=0
+    timeout 10 "$tmp/stats" >"$tmp/counts" 2>&1 || rc=$?
+    if [ "$mode" = return ]; then test "$rc" = 0; else test "$rc" = 2; fi
+    grep -Fx "$balance" "$tmp/counts" || { cat "$tmp/counts" >&2; exit 1; }
+done
+if grep -E ' runtime\.(nogcFinish|nogcCounts)$' "$tmp/symbols"; then exit 1; fi
+standalone build -o "$tmp/fault" "$dir/standalone/fault.go"
+rc=0
+got=$(timeout 5 "$tmp/fault" 2>&1) || rc=$?
+test "$rc" = 139 && test "$got" = 'nogc: SIGSEGV' || {
+    echo "unexpected fault result $rc $got" >&2
+    exit 1
+}
+echo "$got exit=$rc"
+
 reject() {
     printf 'package main\n%s\n' "$2" >"$tmp/reject.go"
     if standalone build -o "$tmp/rejected" "$tmp/reject.go" >"$tmp/error" 2>&1; then

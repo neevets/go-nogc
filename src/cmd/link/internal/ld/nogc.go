@@ -90,6 +90,8 @@ func standaloneText(name string) bool {
 		"runtime.deferprocStack", "runtime.deferreturn", "runtime.nogcRunDefers",
 		"runtime.gopanic", "runtime.nogcPanic", "runtime.panicBounds", "runtime.panicBounds64",
 		"runtime.panicshift", "runtime.panicdivide", "runtime.panicoverflow",
+		"runtime.nogcFinish", "runtime.nogcInstallSignals", "runtime.nogcFault",
+		"runtime.sigreturn__sigaction",
 		"runtime.nogcRegionAcquire", "runtime.nogcRegionStatic", "runtime.nogcRegionSliceOS",
 		"runtime.nogcRegionReleaseOS", "runtime.sysAllocOS", "runtime.sysMmap", "runtime.sysMunmap",
 		"runtime.memclrNoHeapPointers", "runtime.memequal", "runtime.memequal64",

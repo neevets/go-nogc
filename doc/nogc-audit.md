@@ -137,16 +137,55 @@ packet returns. It excludes untouched pages of the reserved stack and
 pool. File sizes vary with paths and build information. These measurements
 cannot predict service throughput, peak memory or isolated GC cost.
 
+## Mapping accounting and faults
+
+Build the [cleanup probe](../src/cmd/compile/internal/test/testdata/nogc/standalone/cleanup.go)
+with the optional `nogcstats` tag on the standalone target.
+
+```sh
+GOEXPERIMENT=nogc ./bin/go build -tags=nogcstats -o "$out/cleanup" "$dir/standalone/cleanup.go"
+"$out/cleanup"
+```
+
+The single thread counts actual slot acquisitions and releases, successful
+mappings, cache hits, returns and unmaps. Live capacity counts entire slots
+and page-rounded loans. Cached bytes are separate. Reusing the same token
+does not create another loan. After user defers and hidden releases,
+the [debug finalizer](../src/runtime/nogcstats_on.go) checks the real
+occupancy masks, drains all cached mappings and checks the balances.
+An imbalance exits 71. Ordinary builds omit the counters and cache drain.
+
+The audit checks the exact totals independently of the address-space limit.
+All five normal and panic cases produced 33,792 slots and releases, 33,932
+mappings and unmaps, 1,525 hits, 1,537 cache returns, peak live capacity
+1,576,960 bytes and final live and cached capacities of zero. These totals
+cover regional backing storage only. They exclude the stack, executable,
+initial static pool reservation and resources held by the OS.
+
+The [Linux signal entry](../src/runtime/nogcfault_linux_amd64.s) installs
+a separate 64 KiB signal stack before the first Go call, unblocks the four
+handled signals and exits 72 if installation fails. The fatal handler
+attempts a single fixed diagnostic to standard error and calls `exit_group`
+directly. It never resumes the failing instruction or unwinds Go frames.
+
+| Signal | Exit status |
+| --- | ---: |
+| SIGILL | 132 |
+| SIGBUS | 135 |
+| SIGFPE | 136 |
+| SIGSEGV | 139 |
+
+[The nil pointer test](../src/cmd/compile/internal/test/testdata/nogc/standalone/fault.go)
+checks the exact diagnostic, exit code and absence of a deferred print.
+A signal is distinct from a compiler-generated bounds or divide panic.
+
 ## Limits and next checks
 
 This prototype excludes imports, dynamic initialization, cgo, goroutines,
 arbitrary assembly, instrumentation and unaudited indirect calls. Even
 valid import-free Go can need an unreviewed helper and fail to link.
-Signals and hardware faults such as a nil-pointer dereference do not have
-the usual Go panic translation. Fatal allocation failure and stack overflow
-exit without unwinding. Standard panic values and stack traces are unavailable.
+Fatal hardware faults, allocation failure and stack overflow exit without
+unwinding or a debug balance report. Standard panic values and stack traces are unavailable.
 
-The address-space stress test detects large leaks. It does not count
-individual mapping lifetimes. Add direct mapping and release counters,
-fault-path tests and a lifetime design for escaping views before expanding
-the supported subset.
+A clean final balance cannot prove the absence of a premature release.
+Keep the alias and zeroing tests when introducing caller-owned storage.

@@ -15,6 +15,27 @@ import (
 // No Go pointer is stored in either a mapping or its metadata.
 var nogcRegionFree [3][4]atomic.Uintptr
 
+// Only the single-thread target can enable these counters. live measures
+// the full backing capacity on loan, including size-class rounding. cached
+// counts bytes held by the free lists alone. Reuse by one token is not
+// another acquisition. Constant guards remove all updates in normal builds.
+var nogcCounts struct {
+	slots, releases, maps, hits, returns, unmaps uint64
+	live, peak, cached                           uintptr
+}
+
+func nogcBorrow(size uintptr) {
+	nogcCounts.live += size
+	nogcCounts.peak = max(nogcCounts.live, nogcCounts.peak)
+}
+
+func nogcSlotSize(token int) uintptr {
+	if token < 0 {
+		return nogcRegionBytes
+	}
+	return nogcChunkBytes
+}
+
 // The standalone backend does not initialize memstats or the GC pacer.
 func nogcMappingStat() *sysMemStat {
 	if goexperiment.NoGC {
@@ -60,8 +81,18 @@ func nogcRegionSliceOS(length, capacity int, state *[3]int) unsafe.Pointer {
 		}
 		nogcRegionReleaseOS(state)
 	}
+	// In tracing builds account for a change of class here, before
+	// nogcRegionStatic can return the previous token internally.
+	if nogcStatsEnabled && state[0] != 0 && ((state[0] > 0) != (capacity <= nogcChunkBytes) || capacity > nogcRegionBytes) {
+		nogcRegionReleaseOS(state)
+	}
 	if capacity <= nogcRegionBytes {
+		fresh := state[0] == 0
 		if p := nogcRegionStatic(capacity, &state[0]); p != nil {
+			if nogcStatsEnabled && fresh {
+				nogcCounts.slots++
+				nogcBorrow(nogcSlotSize(state[0]))
+			}
 			return p
 		}
 	} else if state[0] != 0 {
@@ -76,6 +107,11 @@ func nogcRegionSliceOS(length, capacity int, state *[3]int) unsafe.Pointer {
 				continue
 			}
 			if addr := slot.Swap(0); addr != 0 {
+				if nogcStatsEnabled {
+					nogcCounts.hits++
+					nogcCounts.cached -= size
+					nogcBorrow(size)
+				}
 				state[1], state[2] = int(addr), int(size)
 				p := unsafe.Pointer(addr)
 				memclrNoHeapPointers(p, uintptr(capacity))
@@ -88,23 +124,41 @@ func nogcRegionSliceOS(length, capacity int, state *[3]int) unsafe.Pointer {
 	if p == nil {
 		throw("out of memory allocating nogc byte buffer")
 	}
+	if nogcStatsEnabled {
+		nogcCounts.maps++
+		nogcBorrow(size)
+	}
 	state[1], state[2] = int(uintptr(p)), int(size)
 	return p
 }
 
 func nogcRegionReleaseOS(state *[3]int) {
 	if state[2] == 0 {
+		if nogcStatsEnabled && state[0] != 0 {
+			nogcCounts.releases++
+			nogcCounts.live -= nogcSlotSize(state[0])
+		}
 		nogcRegionRelease(&state[0])
 		return
 	}
 	addr, size := uintptr(state[1]), uintptr(state[2])
 	state[1], state[2] = 0, 0
+	if nogcStatsEnabled {
+		nogcCounts.live -= size
+	}
 	if _, class := nogcMappingSize(int(size)); class >= 0 {
 		for i := range nogcRegionFree[class] {
 			if nogcRegionFree[class][i].CompareAndSwap(0, addr) {
+				if nogcStatsEnabled {
+					nogcCounts.returns++
+					nogcCounts.cached += size
+				}
 				return
 			}
 		}
 	}
 	sysFree(unsafe.Pointer(addr), size, nogcMappingStat())
+	if nogcStatsEnabled {
+		nogcCounts.unmaps++
+	}
 }

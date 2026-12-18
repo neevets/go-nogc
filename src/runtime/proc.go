@@ -154,6 +154,7 @@ func main() {
 	if goexperiment.NoGC {
 		// Only static initialization is supported. The linker checks this.
 		main_main()
+		nogcFinish()
 		exit(0)
 		return
 	}

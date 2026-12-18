@@ -684,6 +684,7 @@ func nogcRunDefers(sp uintptr) {
 
 func nogcPanic() {
 	nogcRunDefers(0)
+	nogcFinish()
 	print("panic: standalone Go program terminated\n")
 	exit(2)
 }
