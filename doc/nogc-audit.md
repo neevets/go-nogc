@@ -54,7 +54,7 @@ limit via `ulimit -v`, Python 3.8+, loopback TCP and unstripped Go executables.
    initializes TLS, `g0`, `m0`, the fixed stack and a 4 KiB guard reserve.
    [schedinit](../src/runtime/proc.go) sets the 4 KiB page size. The
    standalone `runtime.main` calls `main.main` and exits. This path skips
-   `mallocinit`, `gcinit`, `gcenable`, channels, scheduling and GC workers.
+   `mallocinit`, `gcinit`, `gcenable`, the standard scheduler and GC workers.
    It consumes no argv or environment strings. Stack overflow exits 70
    directly from `morestack`. There is no stack growth or relocation.
 3. **Storage and cleanup.** The [compiler](../src/cmd/compile/internal/base/flag.go)
@@ -65,7 +65,7 @@ limit via `ulimit -v`, Python 3.8+, loopback TCP and unstripped Go executables.
    `gcController.mappedReady`. Release returns slots and mappings to their
    owners. The three four-entry mapping caches retain at most 784 KiB.
    Larger mappings go straight to `munmap`. Mapping failure is fatal.
-4. **Control flow and pointers.** The compiler disables open-coded application
+4. **Control flow and pointers.** The compiler disables open-coded
    defers and the SSA write-barrier pass only for this target. It keeps
    escape analysis and stack maps. A [compiler check](../src/cmd/compile/internal/walk/nogctarget.go)
    requires a static function or closure for each stack defer. The
@@ -79,8 +79,8 @@ limit via `ulimit -v`, Python 3.8+, loopback TCP and unstripped Go executables.
    Only compiler-generated Go application code and explicitly reviewed
    support routines are accepted. This includes the assembler helpers.
    The linker rejects collector and barrier state, unreviewed runtime code
-   and indirect call relocations outside the single checked callback in
-   `runtime.nogcRunDefers`. Diagnostics include the path from the root
+   and indirect call relocations outside `runtime.nogcRunDefers`
+   and the optional, checked `runtime.nogcRunWorker` callback. Diagnostics include the path from the root
    for rejected reachable symbols. Stripping the output cannot bypass this check.
 
 The ordinary runtime still initializes its heap, starts GC services and
@@ -117,7 +117,7 @@ passed in both modes.
 - The negative cases rejected `fmt`, `unsafe`, an escaping slice, dynamic
   initialization, a heap-backed integer slice, application assembly, an
   indirect function call, an indirect defer, a loop defer, `recover` and
-  a goroutine.
+  an unsupported goroutine.
 
 ### Process measurements
 
@@ -331,9 +331,94 @@ timeout 20 python3 "$dir/echo/check.py" /tmp/echo-server stats
 * `time` needs a clock backend and a policy for initialized data. Timers
   and sleeps additionally depend on scheduling and wakeups.
 
+## Bounded channel ownership on Linux/amd64
+
+The [pipeline](../src/cmd/compile/internal/test/testdata/nogc/pipeline/main.go)
+has two goroutines on one OS thread. The compiler recognizes a single
+producer in main and one named consumer. The queue holds 1 to 64 messages.
+This is a cooperative scheduler. It cannot run two cores in parallel or
+preempt a compute loop. Operations in nogcio block both goroutines.
+
+```go
+func consume(q chan []byte) {
+    var total uint64
+    for b := range q {
+        total += uint64(b[0])
+    }
+    println(total)
+}
+
+func main() {
+    q := make(chan []byte, 8)
+    go consume(q)
+    for i := range 100000 {
+        b := make([]byte, 1500)
+        b[0] = byte(i)
+        q <- b
+    }
+    close(q)
+}
+```
+
+The [compiler pass](../src/cmd/compile/internal/walk/nogcpipe.go) runs
+before inlining and escape analysis. It checks the queue declaration,
+the compiler-generated go wrapper, the integer range loop and the final
+close as a group. Each iteration creates a fresh byte slice and ends
+with its only send. The consumer ranges directly over the channel.
+Length, capacity and byte indexing are permitted. Slice aliases, interior
+pointers, captures, receiver escapes and uses after transfer fail compilation.
+Arbitrary goroutines, select, unbuffered channels, additional consumers,
+struct messages and forwarding are outside the subset.
+
+The [runtime](../src/runtime/nogcpipe_linux_amd64.go) uses the existing
+static region classes and mapping cache. A send moves the header and
+three-word token into the FIFO, clears both sender fields and schedules
+the worker when the queue fills. No payload bytes are copied. The next
+receive first releases the previous iteration's token, then takes the
+head entry and clears that slot. An empty open channel parks the worker.
+In this subset close drains the final batch and joins the worker. Ordinary
+Go close does not provide a join. Programs requiring different interleavings
+or general synchronization must not rely on this extension.
+
+The [amd64 switch](../src/runtime/nogcpipe_linux_amd64.s) saves SP and BP
+at a call boundary and restores the active g in TLS, R14 and m.curg. The
+worker has a separate fixed 256 KiB stack and a 4 KiB guard reserve.
+Stack defers unwind independently. A producer panic cancels a parked
+worker. A worker panic transfers control back to the producer to unwind
+its stack. Final cleanup releases any unsent, queued or in-flight tokens.
+The worker entry has one indirect call to the compiler-checked function.
+The audit disassembles both builds and permits just that call and the
+existing defer callback.
+
+```sh
+dir=src/cmd/compile/internal/test/testdata/nogc
+GOEXPERIMENT=nogc CGO_ENABLED=0 ./bin/go build -tags=nogcstats -o /tmp/pipeline "$dir/pipeline/main.go"
+/tmp/pipeline
+sh "$dir/audit.sh" --require-no-gc
+```
+
+The mixed-size trace covers 1,500, 4,096 and 65,537 byte messages.
+It checks sequence numbers, payload sentinels, zeroing and the final
+digest. The instrumented run at capacity eight produced
+
+```text
+100000 1176745484902952359
+pipeline sent=100000 received=100000 runs=12501 high=8
+nogcstats slots=99899 releases=99899 mmap=1 hits=100 returns=101 munmap=1 peak=208896 live=0 cached=0
+```
+
+The 101 mapping loans reused one mapping. The peak covers borrowed
+regional capacity only. The audit checks the same digest at capacities
+one and 64, empty and partial final batches, both panic directions and
+rejected ownership violations. A [second probe](../src/cmd/compile/internal/test/testdata/nogc/standalone/pipe_edges.go)
+alternates empty messages with 131,073-byte buffers. All 150 uncached
+mappings were unmapped. Its stack exhaustion case exits 70 without
+unwinding. No standard channel, Go heap, GC worker or barrier code is
+allowed in the linked probe. Type metadata remains.
+
 ## Limits and next checks
 
-This prototype excludes other imports, dynamic initialization, cgo, goroutines,
+This prototype excludes other imports, dynamic initialization, cgo, general goroutines,
 arbitrary assembly, instrumentation and unaudited indirect calls. Even
 valid import-free Go can need an unreviewed helper and fail to link.
 Fatal hardware faults, allocation failure and stack overflow exit without

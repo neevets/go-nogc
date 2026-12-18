@@ -339,5 +339,6 @@ Keep both its normal and standalone controls in regression testing.
 The [mapping audit](nogc-audit.md#mapping-accounting-and-faults) now checks
 the balances on normal and panic exits. Simple byte constructors can
 [return a view](nogc-audit.md#returning-a-byte-slice-on-linuxamd64) to
-their direct caller. More general control flow, ownership across multiple
-callers and channel transfers need separate lifetime rules.
+their direct caller. The [bounded channel example](nogc-audit.md#bounded-channel-ownership-on-linuxamd64)
+moves byte buffers from one producer to one consumer. More general
+control flow, sharing and multiple workers need separate lifetime rules.

@@ -223,6 +223,8 @@ func ParseFlags() {
 	// all packages in the target, even with an explicit -wb=true.
 	if buildcfg.Experiment.NoGC {
 		Flag.WB = false
+		// Standalone stacks unwind linked records, including the worker trampoline.
+		Debug.NoOpenDefer = 1
 	}
 
 	// Do not impose the application subset on the runtime or its
@@ -236,8 +238,6 @@ func ParseFlags() {
 			// The Windows console target has no region mapping backend.
 			Debug.NoGCRegion = 0
 		}
-		// The single fixed stack uses a linked list of stack defer records.
-		Debug.NoOpenDefer = 1
 		Debug.ConcurrentOk = false
 	}
 	Ctxt.Std = Flag.Std

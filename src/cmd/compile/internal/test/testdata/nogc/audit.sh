@@ -354,6 +354,92 @@ for tags in '' nogcstats; do
     timeout 20 python3 "$dir/echo/check.py" "$tmp/echo-server" $tags
 done
 
+# The worker executes on a separate stack. Test both a full batch and
+# draining an empty or partially filled queue, with distinct panic owners.
+pipe="$dir/pipeline/main.go"
+digest='100000 1176745484902952359'
+for flags in '' -l; do
+    standalone build -gcflags="$flags" -o "$tmp/pipe" "$pipe"
+    test "$(timeout 10 "$tmp/pipe" 2>&1)" = "$digest"
+    noheap "$tmp/pipe"
+    grep -F ' T runtime.nogcSwitch.abi0' "$tmp/inspect.nm"
+    grep -F ' T main.consume' "$tmp/inspect.nm"
+    if grep -E 'runtime\.(chanrecv|chansend|closechan|makechan|newproc|schedule|gopark)' "$tmp/inspect.nm"; then exit 1; fi
+    awk '
+    /^TEXT / {fn=$2}
+    ($4=="CALL" || $4=="JMP") && $5 !~ /\(SB\)|^0x/ {
+        if ($4!="CALL") bad=1
+        else if (fn=="runtime.nogcRunDefers(SB)") defers++
+        else if (fn=="runtime.nogcRunWorker(SB)") workers++
+        else bad=1
+    }
+    END {exit (bad || defers!=1 || workers!=1)}' "$tmp/inspect.s"
+done
+for mode in normal empty partial producer consumer; do
+    standalone build -tags=nogcstats -ldflags="-X=main.mode=$mode" -o "$tmp/pipe" "$pipe"
+    rc=0
+    timeout 10 "$tmp/pipe" >"$tmp/counts" 2>&1 || rc=$?
+    grep -E '^nogcstats .* live=0 cached=0$' "$tmp/counts"
+    case "$mode" in
+        normal)
+            test "$rc" = 0
+            grep -Fx "$digest" "$tmp/counts"
+            grep -Fx 'pipeline sent=100000 received=100000 runs=12501 high=8' "$tmp/counts"
+            grep -Fx 'nogcstats slots=99899 releases=99899 mmap=1 hits=100 returns=101 munmap=1 peak=208896 live=0 cached=0' "$tmp/counts"
+            noheap "$tmp/pipe" ;;
+        empty)
+            test "$rc" = 0
+            grep -Fx '0 0' "$tmp/counts"
+            grep -Fx 'pipeline sent=0 received=0 runs=1 high=0' "$tmp/counts" ;;
+        partial)
+            test "$rc" = 0
+            grep -Fx '13 9582724559865811015' "$tmp/counts"
+            grep -Fx 'pipeline sent=13 received=13 runs=2 high=8' "$tmp/counts" ;;
+        producer|consumer)
+            test "$rc" = 2
+            grep -Fx 'panic: standalone Go program terminated' "$tmp/counts"
+            if [ "$mode" = producer ]; then
+                grep -Fx 'pipeline sent=997 received=992 runs=124 high=8' "$tmp/counts"
+            else
+                grep -Fx 'pipeline sent=1000 received=998 runs=125 high=8' "$tmp/counts"
+            fi ;;
+    esac
+done
+for cap in 1 64; do
+    sed "s/make(chan \[\]byte, 8)/make(chan []byte, $cap)/" "$pipe" >"$tmp/variant.go"
+    standalone build -tags=nogcstats -o "$tmp/pipe" "$tmp/variant.go"
+    timeout 10 "$tmp/pipe" >"$tmp/counts" 2>&1
+    grep -Fx "$digest" "$tmp/counts"
+    grep -E "^pipeline sent=100000 received=100000 runs=[0-9]+ high=$cap$" "$tmp/counts"
+    grep -E '^nogcstats .* live=0 cached=0$' "$tmp/counts"
+done
+worker='func worker(q chan []byte){ for b:=range q { println(len(b)) } }'
+reject 'nogc: use after send of b' "$worker
+func main(){ q:=make(chan []byte,2); go worker(q); for range 4 { b:=make([]byte,128); q<-b; println(b[0]) }; close(q) }"
+reject 'nogc: sent buffer must have exclusive ownership' "$worker
+func main(){ q:=make(chan []byte,2); go worker(q); for range 4 { b:=make([]byte,128); a:=b; println(a[0]); q<-b }; close(q) }"
+reject 'nogc: sent buffer must have exclusive ownership' "$worker
+func main(){ q:=make(chan []byte,2); go worker(q); for range 4 { b:=make([]byte,128); a:=&b[0]; println(*a); q<-b }; close(q) }"
+reject 'nogc: received buffer may not escape' 'var leak []byte
+func worker(q chan []byte){ for b:=range q { leak=b } }
+func main(){ q:=make(chan []byte,2); go worker(q); for range 4 { b:=make([]byte,128); q<-b }; close(q) }'
+for cap in 0 65; do
+    reject 'capacity 1..64' "$worker
+func main(){ q:=make(chan []byte,$cap); go worker(q); for range 4 { b:=make([]byte,128); q<-b }; close(q) }"
+done
+
+# Empty slices still count as messages. Larger uncached mappings are
+# unmapped immediately. The worker must enforce its own stack guard.
+standalone build -tags=nogcstats -o "$tmp/edges" "$dir/standalone/pipe_edges.go"
+timeout 10 "$tmp/edges" >"$tmp/counts" 2>&1
+grep -Fx 'pipeline sent=300 received=300 runs=101 high=3' "$tmp/counts"
+grep -Fx 'nogcstats slots=0 releases=0 mmap=150 hits=0 returns=0 munmap=150 peak=270336 live=0 cached=0' "$tmp/counts"
+standalone build -ldflags=-X=main.mode=stack -o "$tmp/edges" "$dir/standalone/pipe_edges.go"
+rc=0
+timeout 5 "$tmp/edges" >"$tmp/counts" 2>&1 || rc=$?
+test "$rc" = 70
+test ! -s "$tmp/counts"
+
 # User assembly cannot be certified from relocations alone.
 mkdir "$tmp/asm"
 printf 'module example.org/asm\ngo 1.27\n' >"$tmp/asm/go.mod"

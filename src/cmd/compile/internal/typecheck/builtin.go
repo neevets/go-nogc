@@ -266,10 +266,17 @@ var runtimeDecls = [...]struct {
 	{"nogcMapStore", funcTag, 175},
 	{"nogcMapDelete", funcTag, 176},
 	{"nogcMapLen", funcTag, 177},
+	{"nogcLaunch", funcTag, 180},
+	{"nogcProduce", funcTag, 181},
+	{"nogcSend", funcTag, 182},
+	{"nogcNext", funcTag, 183},
+	{"nogcCurrent", funcTag, 184},
+	{"nogcClose", funcTag, 9},
+	{"nogcStop", funcTag, 9},
 }
 
 func runtimeTypes() []*types.Type {
-	var typs [178]*types.Type
+	var typs [185]*types.Type
 	typs[0] = types.ByteType
 	typs[1] = types.NewPtr(typs[0])
 	typs[2] = types.Types[types.TANY]
@@ -448,6 +455,13 @@ func runtimeTypes() []*types.Type {
 	typs[175] = newSig(params(typs[168], typs[24], typs[22], typs[13]), nil)
 	typs[176] = newSig(params(typs[168], typs[24]), nil)
 	typs[177] = newSig(params(typs[168]), params(typs[13]))
+	typs[178] = types.NewChan(typs[42], types.Cboth)
+	typs[179] = newSig(params(typs[178]), nil)
+	typs[180] = newSig(params(typs[13], typs[179]), nil)
+	typs[181] = newSig(params(typs[13]), params(typs[42]))
+	typs[182] = newSig(params(typs[42]), nil)
+	typs[183] = newSig(nil, params(typs[6]))
+	typs[184] = newSig(nil, params(typs[42]))
 	return typs[:]
 }
 

@@ -74,7 +74,8 @@ func (d *deadcodePass) checkStandalone() {
 		// amd64 marks register calls with R_CALLIND. Accept the stack
 		// callback and tightly scoped calls to imported Win64 functions.
 		relocs := ldr.Relocs(s)
-		callback := name == "runtime.nogcRunDefers" && ldr.SymPkg(s) == "runtime"
+		callback := ldr.SymPkg(s) == "runtime" && (name == "runtime.nogcRunDefers" ||
+			!ctxt.IsWindows() && name == "runtime.nogcRunWorker")
 		for j := 0; j < relocs.Count(); j++ {
 			r := relocs.At(j)
 			if r.Sym() != 0 && ldr.SymName(r.Sym()) == "internal/runtime/syscall/linux.Syscall6" &&
@@ -120,6 +121,9 @@ func standaloneText(name string) bool {
 		"runtime.nogcFinish", "runtime.nogcInstallSignals", "runtime.nogcFault",
 		"runtime.sigreturn__sigaction",
 		"runtime.nogcRegionAcquire", "runtime.nogcRegionStatic", "runtime.nogcRegionSliceOS",
+		"runtime.nogcLaunch", "runtime.nogcSwitch", "runtime.nogcResume", "runtime.nogcRunWorker",
+		"runtime.nogcWorkerExit", "runtime.nogcProduce", "runtime.nogcSend", "runtime.nogcNext",
+		"runtime.nogcCurrent", "runtime.nogcClose", "runtime.nogcStop",
 		"runtime.nogcGrow", "runtime.memmove", "runtime.nogcMapInit", "runtime.nogcMapAlloc",
 		"runtime.nogcMapGet", "runtime.nogcMapRead", "runtime.nogcMapLen", "runtime.nogcMapStore",
 		"runtime.nogcMapDelete", "runtime.nogcMapGrow", "runtime.nogcTableFor", "runtime.nogcHead", "runtime.nogcAt",
