@@ -3,21 +3,33 @@
 # Use of this source code is governed by a BSD-style
 # license that can be found in the LICENSE file.
 
-# Run from the checkout root. An ordinary audit reports current blockers.
-# --require-no-gc also rejects a binary with known collector symbols.
+# Run from the checkout root with a normally bootstrapped toolchain.
 set -eu
 case "$*" in
     ""|--require-no-gc) ;;
     *) echo "usage: sh audit.sh [--require-no-gc]" >&2; exit 2 ;;
 esac
 go="$PWD/bin/go"
-target=src/cmd/compile/internal/test/testdata/nogc/packet/main.go
+dir=src/cmd/compile/internal/test/testdata/nogc
+target=$dir/packet/main.go
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export CGO_ENABLED=0 GOTOOLCHAIN=local
+export CGO_ENABLED=0 GOTOOLCHAIN=local GOEXPERIMENT= GOFLAGS=
 flags=-d=nogcstack,nogcregion=2,nogcstrict=2
 
-if "$go" tool compile "$flags" -o "$tmp/rejected.o" test/nogc_import.go >"$tmp/error" 2>&1; then
+# Keep host tools (including nm and objdump) on the normal runtime.
+standalone() {
+    GOEXPERIMENT=nogc "$go" "$@"
+}
+if [ "$*" = --require-no-gc ]; then
+    compile() { standalone tool compile "$@"; }
+    packet() { standalone build "$@"; }
+else
+    compile() { "$go" tool compile "$flags" "$@"; }
+    packet() { "$go" build -gcflags="$flags" "$@"; }
+fi
+
+if compile -o "$tmp/rejected.o" test/nogc_import.go >"$tmp/error" 2>&1; then
     echo "unexpectedly accepted an unaudited dependency" >&2
     exit 1
 fi
@@ -25,7 +37,7 @@ grep -F 'nogcstrict: unaudited dependency "fmt"' "$tmp/error"
 grep -F 'nogcstrict: unaudited dependency "unsafe"' "$tmp/error"
 
 for n in 0 32 33 64 65 1500 2048 2049 65536 65537 131073; do
-    "$go" build -gcflags="$flags" -ldflags="-X=main.size=$n" -o "$tmp/packet" "$target"
+    packet -ldflags="-X=main.size=$n" -o "$tmp/packet" "$target"
     got=$("$tmp/packet" 2>&1)
     r=$((n % 256))
     want=$((n / 256 * 32640 + r * (r - 1) / 2))
@@ -40,20 +52,136 @@ done
 "$go" tool objdump -s '^main\.packet$|^runtime\.nogcRegion(SliceOS|Static)$' "$tmp/packet" >"$tmp/packet.s"
 grep -F ' main.packet' "$tmp/symbols"
 grep -F 'CALL runtime.nogcRegionSliceOS(' "$tmp/packet.s"
-grep -F 'CALL runtime.sysAlloc(' "$tmp/packet.s"
+grep -E 'CALL runtime\.sysAlloc(OS)?\(' "$tmp/packet.s"
 if grep -E 'CALL runtime\.(makeslice|mallocgc|newobject|gcWriteBarrier)' "$tmp/packet.s"; then
     echo "unexpected direct heap or barrier call in the packet path" >&2
     exit 1
 fi
 
-"$go" tool objdump -s '^runtime\.(rt0_go|schedinit|main|gcenable)(\.abi0)?$' "$tmp/packet" >"$tmp/start.s"
-awk '/^TEXT / {fn=$2} /CALL runtime\.(schedinit|mallocinit|gcinit|gcenable|makechan|newobject|gcWriteBarrier|newproc|makeslice)/ {print fn,$1,$NF}' "$tmp/start.s"
-
-# Presence is conclusive evidence against a GC-free link. Absence of
-# this short list cannot certify arbitrary indirect calls or stripped code.
-if grep -E ' runtime\.(gcinit|gcenable|gcStart|gcBgMarkWorker|gcMarkDone|bgsweep|sweepone|writeBarrier|gcWriteBarrier[0-9]+)$' "$tmp/symbols"; then
-    echo "collector still linked"
-    if [ "$*" = --require-no-gc ]; then exit 1; fi
-else
-    echo "no known collector symbols found, full reachability review still required"
+forbidden='runtime\.(gcinit|gcenable|gcStart|gcBgMarkWorker|gcMarkDone|bgsweep|sweepone|writeBarrier|gcWriteBarrier|gcController|mallocgc|mallocinit|makeslice|makechan|newobject|newproc|memstats)'
+if [ "$*" != --require-no-gc ]; then
+    "$go" tool objdump -s '^runtime\.(rt0_go|schedinit|main|gcenable)(\.abi0)?$' "$tmp/packet" >"$tmp/start.s"
+    awk '/^TEXT / {fn=$2} /CALL runtime\.(schedinit|mallocinit|gcinit|gcenable|makechan|newobject|gcWriteBarrier|newproc|makeslice)/ {print fn,$1,$NF}' "$tmp/start.s"
+    grep -E ' runtime\.(gcStart|gcBgMarkWorker|bgsweep|sweepone|writeBarrier)$' "$tmp/symbols"
+    echo "collector still linked (normal runtime control)"
+    exit 0
 fi
+
+"$go" tool objdump "$tmp/packet" >"$tmp/all.s"
+for name in schedinit main sysMmap sysMunmap nogcRegionReleaseOS; do
+    grep -E "CALL runtime\\.$name(\\.abi0)?\\(" "$tmp/all.s"
+done
+grep -F 'CALL main.main(' "$tmp/all.s"
+if grep -E "$forbidden" "$tmp/symbols" "$tmp/all.s" ||
+   grep -E ' [Tt] runtime\.(gc|sweep|wbBuf)' "$tmp/symbols"; then
+    echo "collector, barrier or heap path in standalone executable" >&2
+    exit 1
+fi
+# Independent check of machine code in the packet probe. Preserve the one
+# dynamic call used to drain the compiler-checked stack defer records.
+awk '
+/^TEXT / {fn=$2}
+($4=="CALL" || $4=="JMP") && $5 !~ /\(SB\)|^0x/ {
+    print fn, $4, $5
+    if (fn!="runtime.nogcRunDefers(SB)" || $4!="CALL") bad=1
+    calls++
+}
+END {exit (bad || calls!=1)}' "$tmp/all.s"
+
+# Compile the same file three ways in one cache. The build ID of the
+# experiment constants must change as well as the final executable.
+: >"$tmp/ids"
+for mode in default none nogc; do
+    exp=$mode
+    if [ "$mode" = default ]; then exp=; fi
+    GOEXPERIMENT="$exp" "$go" list -export -f '{{.BuildID}}' internal/goexperiment >>"$tmp/ids"
+    GOEXPERIMENT="$exp" "$go" build -o "$tmp/$mode" "$target"
+    test "$("$tmp/$mode" 2>&1)" = 187290
+    echo "$mode bytes=$(wc -c <"$tmp/$mode")"
+    "$go" tool nm "$tmp/$mode" >"$tmp/$mode.nm"
+    if [ "$mode" = nogc ]; then
+        if grep -E "$forbidden" "$tmp/$mode.nm"; then exit 1; fi
+    else
+        grep -F ' runtime.gcStart' "$tmp/$mode.nm"
+    fi
+done
+test "$(sort -u "$tmp/ids" | wc -l)" -eq 3
+if "$go" build -tags=goexperiment.nogc -o "$tmp/wrong" "$target" >"$tmp/error" 2>&1; then
+    echo "unexpectedly accepted partial runtime selection" >&2
+    exit 1
+fi
+grep -F 'use GOEXPERIMENT=nogc' "$tmp/error"
+
+# A real global pointer store must still use the ordinary write barrier in
+# the control. Same source, same cache, even with -wb explicitly enabled.
+cat >"$tmp/store.go" <<'GO'
+package main
+var p *int
+var value = 123
+func main() { p = &value; println(*p) }
+GO
+"$go" build -o "$tmp/control" "$tmp/store.go"
+standalone build -gcflags=-wb=true -o "$tmp/store" "$tmp/store.go"
+for binary in control store; do
+    test "$("$tmp/$binary" 2>&1)" = 123
+    "$go" tool objdump -s '^main\.main$' "$tmp/$binary" >"$tmp/$binary.s"
+done
+grep -F runtime.writeBarrier "$tmp/control.s"
+if grep -E 'runtime\.(writeBarrier|gcWriteBarrier)' "$tmp/store.s"; then exit 1; fi
+
+# Check order, live views, recursive pool exhaustion and bounded stack.
+for mode in return panic repanic bounds negative stack oom; do
+    src=cleanup
+    case "$mode" in
+        return) status=0; expected=$(printf 'second\nfirst\nreturned\nouter') ;;
+        panic|repanic|bounds|negative) status=2; expected=$(printf 'second\nfirst\nouter\npanic: standalone Go program terminated') ;;
+        oom) status=2; expected= ;;
+        stack) src=stack; status=70; expected= ;;
+    esac
+    standalone build -ldflags="-X=main.mode=$mode" -o "$tmp/run" "$dir/standalone/$src.go"
+    rc=0
+    got=$(ulimit -v 16384 && timeout 10 "$tmp/run" 2>&1) || rc=$?
+    if [ "$rc" != "$status" ] || [ "$got" != "$expected" ]; then
+        echo "unexpected $mode result, exit $rc, output $got" >&2
+        exit 1
+    fi
+    echo "$mode exit=$rc"
+done
+
+reject() {
+    printf 'package main\n%s\n' "$2" >"$tmp/reject.go"
+    if standalone build -o "$tmp/rejected" "$tmp/reject.go" >"$tmp/error" 2>&1; then
+        echo "unexpectedly accepted $2" >&2
+        exit 1
+    fi
+    grep -F "$1" "$tmp/error" || { cat "$tmp/error" >&2; exit 1; }
+}
+reject 'nogc: unclassified indirect call' '//go:noinline
+func call(f func()) { f() }
+func empty() {}
+func main() { call(empty) }'
+reject 'nogc: unclassified indirect defer' '//go:noinline
+func call(f func()) { defer f() }
+func empty() {}
+func main() { call(empty) }'
+reject 'nogc: dynamic package initialization' 'func init() { println(1) }
+func main() {}'
+reject 'nogc: collector, heap or write barrier reachable' '//go:noinline
+func fill(n int) int { a := make([]int,n); a[0]=42; return a[n-1] }
+func main() { println(fill(100)) }'
+reject 'nogcstrict: main: possible heap backing' 'var out []byte
+func main() { out=make([]byte,1500) }'
+reject 'nogc: goroutines' 'func main() { go println(1) }'
+reject 'nogc: recover' 'func main() { defer func(){ recover() }() }'
+reject 'nogc: defer requires' 'func main() { for range 2 { defer println(1) } }'
+# User assembly cannot be certified from relocations alone.
+mkdir "$tmp/asm"
+printf 'module example.org/asm\ngo 1.27\n' >"$tmp/asm/go.mod"
+printf 'package main\nfunc blind()\nfunc main(){ blind() }\n' >"$tmp/asm/main.go"
+printf '#include "textflag.h"\nTEXT ·blind(SB),NOSPLIT,$0-0\n RET\n' >"$tmp/asm/func_amd64.s"
+if (cd "$tmp/asm" && GOWORK=off standalone build -buildvcs=false .) >"$tmp/error" 2>&1; then
+    echo "unexpectedly accepted application assembly" >&2
+    exit 1
+fi
+grep -F 'nogc: unaudited application assembly' "$tmp/error"
+echo "standalone packet audit passed"

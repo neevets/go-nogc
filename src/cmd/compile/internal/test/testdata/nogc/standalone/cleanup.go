@@ -32,8 +32,16 @@ func observe(n int) {
 	}()
 	b = make([]byte, n)
 	b[n-1] = 23
-	defer println("second")
-	if mode == "panic" {
+	defer func() {
+		println("second")
+		if mode == "repanic" {
+			panic("second panic")
+		}
+	}()
+	if mode == "negative" {
+		nested(-1, 1)
+	}
+	if mode == "panic" || mode == "repanic" {
 		panic("unwind")
 	}
 	if mode == "bounds" {
@@ -43,8 +51,15 @@ func observe(n int) {
 
 func main() {
 	defer println("outer")
-	for range 4 {
+	if mode == "oom" {
+		nested(1<<28, 1)
+		return
+	}
+	// The audit caps address space at 16 MiB. Leaking the overflow
+	// mappings from even a few of these batches would exhaust it.
+	for range 128 {
 		nested(1500, 513)
+		nested(65536, 17)
 		nested(65537, 9)
 		nested(131073, 2)
 	}
