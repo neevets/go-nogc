@@ -64,7 +64,7 @@ type DebugFlags struct {
 	NoDeadLocals          int    `help:"disable deadlocals pass" concurrent:"ok"`
 	NoGCRegion            int    `help:"borrow static byte buffers (1) or use sysAlloc on overflow (2, linux/amd64)" concurrent:"ok"`
 	NoGCReport            int    `help:"report slice placement and possible allocation calls after SSA optimization"`
-	NoGCStrict            int    `help:"reject possible Go heap backing stores for byte slice make sites in this package"`
+	NoGCStrict            int    `help:"reject possible Go heap byte slice makes (1), also reject explicit imports (2)"`
 	NoGCStack             int    `help:"use bounded stack buffers for non-escaping byte slices" concurrent:"ok"`
 	NoOpenDefer           int    `help:"disable open-coded defers" concurrent:"ok"`
 	NoRefName             int    `help:"do not include referenced symbol names in object file" concurrent:"ok"`

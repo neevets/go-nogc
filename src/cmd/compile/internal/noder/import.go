@@ -42,6 +42,11 @@ func (m *gcimports) ImportFrom(path, srcDir string, mode types2.ImportMode) (*ty
 		panic("mode must be 0")
 	}
 
+	// The initial packet audit accepts a single source package only.
+	// This check covers explicit imports, not the implicit runtime.
+	if base.Debug.NoGCStrict == 2 {
+		return nil, fmt.Errorf("nogcstrict: unaudited dependency %q", path)
+	}
 	_, pkg, err := readImportFile(path, typecheck.Target, m.ctxt, m.packages)
 	return pkg, err
 }

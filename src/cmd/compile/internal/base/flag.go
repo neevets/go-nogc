@@ -284,6 +284,9 @@ func ParseFlags() {
 	if Debug.MergeLocalsHash != "" {
 		MergeLocalsHash = NewHashDebug("mergelocals", Debug.MergeLocalsHash, nil)
 	}
+	if Debug.NoGCStrict < 0 || Debug.NoGCStrict > 2 {
+		log.Fatal("-d=nogcstrict must be 0, 1 or 2")
+	}
 	if Debug.NoGCRegion < 0 || Debug.NoGCRegion > 2 {
 		log.Fatal("-d=nogcregion must be 0, 1 or 2")
 	}
