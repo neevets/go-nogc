@@ -11,7 +11,7 @@ import (
 	"cmd/compile/internal/types"
 )
 
-// The first standalone scheduler has exactly two stacks. Recognize a
+// The standalone scheduler has a fixed number of stacks. Recognize a
 // closed producer/consumer pair before inlining and escape analysis. Never
 // change the escape result of an arbitrary send or general Go channel.
 func LowerNoGCPipelines(funcs []*ir.Func) {
@@ -124,7 +124,24 @@ func lowerPipe(funcs []*ir.Func, main *ir.Func, start int, q *ir.Name, mk *ir.Ma
 		return false
 	}
 	group := main.Body[start : start+4]
-	worker := pipeWorker(group[1], q)
+	// A constant number of identical launches has no side effects
+	// beyond registering the consumer. Do not elide a variable bound,
+	// an iteration variable, a captured value or another statement.
+	launch := group[1]
+	count := int64(1)
+	if r, ok := launch.(*ir.RangeStmt); ok {
+		if len(r.Init()) != 0 || r.Key != nil || r.Value != nil || r.Label != nil || len(r.Body) != 1 ||
+			!r.X.Type().IsInteger() || !ir.IsSmallIntConst(r.X) || len(r.X.Init()) != 0 {
+			return false
+		}
+		count = ir.Int64Val(r.X)
+		if count < 1 || count > 4 {
+			base.ErrorfAt(r.Pos(), 0, "nogc: worker count must be in 1..4")
+			return true
+		}
+		launch = r.Body[0]
+	}
+	worker := pipeWorker(launch, q)
 	close, ok := group[3].(*ir.UnaryExpr)
 	if worker == nil || !ok || close.Op() != ir.OCLOSE || close.X != q || len(close.Init()) != 0 {
 		return false
@@ -203,7 +220,7 @@ func lowerPipe(funcs []*ir.Func, main *ir.Func, start int, q *ir.Name, mk *ir.Ma
 	}
 	// The wrapper is the only permitted reference to this worker. In
 	// particular, the rewritten receiver must never run on the main stack.
-	wrap := group[1].(*ir.GoDeferStmt).Call.(*ir.CallExpr).Fun.(*ir.ClosureExpr)
+	wrap := launch.(*ir.GoDeferStmt).Call.(*ir.CallExpr).Fun.(*ir.ClosureExpr)
 	for _, f := range funcs {
 		refs := 0
 		recursive := false
@@ -249,13 +266,13 @@ func lowerPipe(funcs []*ir.Func, main *ir.Func, start int, q *ir.Name, mk *ir.Ma
 	ir.WithFunc(main, func() {
 		stop := ir.NewGoDeferStmt(group[0].Pos(), ir.ODEFER, pipeCall(group[0], "nogcStop"))
 		group[0] = typecheck.Stmt(stop)
-		group[1] = pipeCall(group[1], "nogcLaunch", ir.NewInt(mk.Pos(), capacity), worker.Nname)
+		group[1] = pipeCall(group[1], "nogcLaunch", ir.NewInt(mk.Pos(), capacity), ir.NewInt(launch.Pos(), count), worker.Nname)
 		def.Y = pipeCall(alloc, "nogcProduce", typecheck.Conv(alloc.Len, types.Types[types.TINT]))
 		loop.Body[sendAt] = pipeCall(loop.Body[sendAt], "nogcSend", msg)
 		group[3] = pipeCall(close, "nogcClose")
 	})
 	if base.Debug.NoGCReport != 0 {
-		base.WarnfAt(def.Pos(), "nogc: exclusive transfer through bounded channel, capacity %d", capacity)
+		base.WarnfAt(def.Pos(), "nogc: exclusive transfer through bounded channel, capacity %d, workers %d", capacity, count)
 	}
 	return true
 }

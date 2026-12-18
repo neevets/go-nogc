@@ -382,10 +382,10 @@ The default service holds the mapping while running.
 ## Bounded channel ownership on Linux/amd64
 
 The [pipeline](../src/cmd/compile/internal/test/testdata/nogc/pipeline/main.go)
-has two goroutines on one OS thread. The compiler recognizes a single
-producer in main and one named consumer. The queue holds 1 to 64 messages.
-This is a cooperative scheduler. It cannot run two cores in parallel or
-preempt a compute loop. Blocking calls in nogcio stall both goroutines.
+has one producer in main and one to four goroutines running the same
+named consumer on one OS thread. The queue holds 1 to 64 messages.
+This cooperative scheduler cannot run two cores in parallel or preempt
+a compute loop. Blocking calls in nogcio stall every goroutine.
 
 ```go
 func consume(q chan []byte) {
@@ -415,25 +415,41 @@ close as a group. Each iteration creates a fresh byte slice and ends
 with its only send. The consumer ranges directly over the channel.
 Length, capacity and byte indexing are permitted. Slice aliases, interior
 pointers, captures, receiver escapes and uses after transfer fail compilation.
-Arbitrary goroutines, select, unbuffered channels, additional consumers,
+Arbitrary goroutines, select, unbuffered channels, distinct consumer functions,
 struct messages and forwarding are outside the subset.
+
+The [worker group](../src/cmd/compile/internal/test/testdata/nogc/workers/main.go)
+replaces the single launch with a constant integer range. The launch must
+be the only statement in the loop. The compiler rejects variable bounds,
+iteration variables, captures and counts outside 1 to 4.
+
+```go
+const workers = 4
+for range workers {
+    go consume(q)
+}
+```
 
 The [runtime](../src/runtime/nogcpipe_linux_amd64.go) uses the existing
 static region classes and mapping cache. A send moves the header and
 three-word token into the FIFO, clears both sender fields and schedules
-the worker when the queue fills. No payload bytes are copied. The next
-receive first releases the previous iteration's token, then takes the
-head entry and clears that slot. An empty open channel parks the worker.
-In this subset close drains the final batch and joins the worker. Ordinary
-Go close does not provide a join. Programs requiring different interleavings
-or general synchronization must not rely on this extension.
+consumers when the queue fills. No payload bytes are copied. Each receive
+takes the head entry and clears that slot. At the end of each iteration,
+the worker releases its token. A single worker drains an entire batch.
+Groups yield after each message and resume in round-robin order across
+batch boundaries. In this subset close drains the final batch and joins
+all workers. Ordinary Go close does not provide a join. Programs requiring
+different interleavings or general synchronization must not rely on this
+extension.
 
 The [amd64 switch](../src/runtime/nogcpipe_linux_amd64.s) saves SP and BP
-at a call boundary and restores the active g in TLS, R14 and m.curg. The
-worker has a separate fixed 256 KiB stack and a 4 KiB guard reserve.
-Stack defers unwind independently. A producer panic cancels a parked
-worker. A worker panic transfers control back to the producer to unwind
-its stack. Final cleanup releases any unsent, queued or in-flight tokens.
+at a call boundary and restores the active g in TLS, R14 and m.curg. Each
+worker has a fixed 256 KiB stack with a 4 KiB guard reserve. The first
+stack is static. Each additional stack uses a separate uncached mapping.
+Stack defers unwind independently. A worker panic transfers control back
+to the producer. On panic the producer resumes each parked worker for
+cancellation and unwinding on its own stack. The producer's final defer
+releases the extra stacks and any unsent, queued or in-flight tokens.
 The worker entry has one indirect call to the compiler-checked function.
 The audit disassembles both builds and permits just that call and the
 existing defer callback.
@@ -463,6 +479,19 @@ alternates empty messages with 131,073-byte buffers. All 150 uncached
 mappings were unmapped. Its stack exhaustion case exits 70 without
 unwinding. No standard channel, Go heap, GC worker or barrier code is
 allowed in the linked probe. Type metadata remains.
+
+The group audit checks per-worker sequences and sums for two, three and
+four workers with a queue of seven. A private scratch mapping in each
+worker stays live across yields. With four workers, each handled 25,000
+messages. The reported peak includes the three extra stacks and excludes
+the static stack. The audit also checks empty and partial batches, panic
+in the producer and panic in one worker while the other workers are parked.
+All these paths finished with zero live and cached bytes.
+
+```text
+pipeline sent=100000 received=100000 runs=100004 high=7
+nogcstats slots=99899 releases=99899 mmap=8 hits=100 returns=104 munmap=8 peak=1454080 live=0 cached=0
+```
 
 ## Limits and next checks
 

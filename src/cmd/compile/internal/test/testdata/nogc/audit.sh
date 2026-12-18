@@ -469,6 +469,66 @@ timeout 5 "$tmp/edges" >"$tmp/counts" 2>&1 || rc=$?
 test "$rc" = 70
 test ! -s "$tmp/counts"
 
+# A fixed launch loop shares one queue. Each worker maintains its own
+# sequence, sum and scratch mapping. Check the partition independently.
+for count in 2 3 4; do
+    sed "s/^const workers = 4$/const workers = $count/" "$dir/workers/main.go" >"$tmp/workers.go"
+    standalone build -tags=nogcstats -o "$tmp/group" "$tmp/workers.go"
+    noheap "$tmp/group"
+    timeout 10 "$tmp/group" >"$tmp/counts" 2>&1
+    python3 - "$count" "$tmp/counts" <<'PY'
+import sys
+
+workers = int(sys.argv[1])
+with open(sys.argv[2]) as output:
+    actual = sorted(tuple(map(int, next(output).split())) for _ in range(workers))
+expected = []
+for i in range(workers):
+    messages = range(i, 100000, workers)
+    expected.append((i, len(messages), sum(messages)))
+if actual != expected:
+    raise SystemExit(f"bad delivery partition {actual}, expected {expected}")
+print("workers", workers, actual)
+PY
+    grep -Fx "pipeline sent=100000 received=100000 runs=$((100000+count)) high=7" "$tmp/counts"
+    grep -E '^nogcstats .* live=0 cached=0$' "$tmp/counts"
+done
+standalone build -gcflags=-l -tags=nogcstats -o "$tmp/group" "$dir/workers/main.go"
+timeout 10 "$tmp/group" >"$tmp/counts" 2>&1
+grep -Fx 'nogcstats slots=99899 releases=99899 mmap=8 hits=100 returns=104 munmap=8 peak=1454080 live=0 cached=0' "$tmp/counts"
+for mode in empty partial producer consumer; do
+    standalone build -tags=nogcstats -ldflags="-X=main.mode=$mode" -o "$tmp/group" "$dir/workers/main.go"
+    rc=0
+    timeout 10 "$tmp/group" >"$tmp/counts" 2>&1 || rc=$?
+    grep -E '^nogcstats .* live=0 cached=0$' "$tmp/counts"
+    case "$mode" in
+        empty)
+            test "$rc" = 0
+            test "$(grep -Fxc -- '-1 0 0' "$tmp/counts")" = 4 ;;
+        partial)
+            test "$rc" = 0
+            test "$(grep -Fxc -- '-1 0 0' "$tmp/counts")" = 2
+            grep -Fx '0 1 0' "$tmp/counts"
+            grep -Fx '1 1 1' "$tmp/counts" ;;
+        producer|consumer)
+            test "$rc" = 2
+            grep -Fx 'panic: standalone Go program terminated' "$tmp/counts"
+            if [ "$mode" = producer ]; then
+                grep -Fx 'pipeline sent=997 received=994 runs=994 high=7' "$tmp/counts"
+            else
+                grep -Fx 'pipeline sent=1001 received=998 runs=998 high=7' "$tmp/counts"
+            fi ;;
+    esac
+done
+for count in 0 5; do
+    reject 'worker count must be in 1..4' "$worker
+func main(){ q:=make(chan []byte,2); for range $count { go worker(q) }; for range 4 { b:=make([]byte,128); q<-b }; close(q) }"
+done
+reject 'nogc: expected one chan' "$worker
+func main(){ n:=2; q:=make(chan []byte,2); for range n { go worker(q) }; for range 4 { b:=make([]byte,128); q<-b }; close(q) }"
+reject 'nogc: use after send of b' "$worker
+func main(){ q:=make(chan []byte,2); for range 3 { go worker(q) }; for range 4 { b:=make([]byte,128); q<-b; println(len(b)) }; close(q) }"
+
 # User assembly cannot be certified from relocations alone.
 mkdir "$tmp/asm"
 printf 'module example.org/asm\ngo 1.27\n' >"$tmp/asm/go.mod"

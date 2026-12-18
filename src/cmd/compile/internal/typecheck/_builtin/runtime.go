@@ -324,7 +324,7 @@ func nogcMapRead(token *[3]int, key uint64) int64
 func nogcMapStore(token *[3]int, key uint64, value int64, op int)
 func nogcMapDelete(token *[3]int, key uint64)
 func nogcMapLen(token *[3]int) int
-func nogcLaunch(capacity int, worker func(chan []byte))
+func nogcLaunch(capacity, count int, worker func(chan []byte))
 func nogcProduce(n int) []byte
 func nogcSend(b []byte)
 func nogcNext() bool

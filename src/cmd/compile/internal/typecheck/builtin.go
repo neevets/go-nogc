@@ -457,7 +457,7 @@ func runtimeTypes() []*types.Type {
 	typs[177] = newSig(params(typs[168]), params(typs[13]))
 	typs[178] = types.NewChan(typs[42], types.Cboth)
 	typs[179] = newSig(params(typs[178]), nil)
-	typs[180] = newSig(params(typs[13], typs[179]), nil)
+	typs[180] = newSig(params(typs[13], typs[13], typs[179]), nil)
 	typs[181] = newSig(params(typs[13]), params(typs[42]))
 	typs[182] = newSig(params(typs[42]), nil)
 	typs[183] = newSig(nil, params(typs[6]))

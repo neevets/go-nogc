@@ -347,5 +347,8 @@ The [mapping audit](nogc-audit.md#mapping-accounting-and-faults) now checks
 the balances on normal and panic exits. Simple byte constructors can
 [return a view](nogc-audit.md#returning-a-byte-slice-on-linuxamd64) to
 their direct caller. The [bounded channel example](nogc-audit.md#bounded-channel-ownership-on-linuxamd64)
-moves byte buffers from one producer to one consumer. More general
-control flow, sharing and multiple workers need separate lifetime rules.
+moves byte buffers from one producer to one to four cooperative workers
+running the same consumer on a single thread. The HTTP probe drives
+epoll separately. A server that dispatches connections to workers still
+needs a way to park and wake workers on descriptor readiness, transfer
+descriptor ownership and cancel outstanding I/O when a worker exits.

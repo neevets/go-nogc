@@ -15,39 +15,58 @@ type nogcMessage struct {
 	token [3]int
 }
 
+// Each worker has a separate g, stack, defer chain and receive token.
+// Workers park only between deliveries. The producer owns the queue.
+type nogcConsumer struct {
+	gp            g
+	in            nogcMessage
+	stackToken    [3]int
+	waiting, done bool
+}
+
 type nogcPipeline struct {
-	worker                        func(chan []byte)
-	queue                         [64]nogcMessage
-	out, in                       nogcMessage
-	capacity, head, used          int
-	closed, waiting, done, cancel bool
-	sent, received, runs, high    uint64
+	worker                     func(chan []byte)
+	workers                    [4]nogcConsumer
+	count, current, next       int
+	queue                      [64]nogcMessage
+	out                        nogcMessage
+	capacity, head, used       int
+	closed, cancel             bool
+	sent, received, runs, high uint64
 }
 
 var nogcPipe nogcPipeline
-var nogcWorkerG g
 var nogcWorkerStack [256 << 10]byte
 
 //go:noescape
 func nogcSwitch(to *g)
 
-// nogcLaunch registers one statically checked function. The worker first
-// runs when a batch fills or close requests a final drain. Neither stack
-// can move and neither stack is visible to an ordinary Go scheduler.
-func nogcLaunch(capacity int, worker func(chan []byte)) {
+// nogcLaunch registers a statically checked function. Keep the original
+// static stack for the first worker. Extra stacks are uncached mappings
+// and are released only after the producer has regained control.
+func nogcLaunch(capacity, count int, worker func(chan []byte)) {
 	p := &nogcPipe
-	if p.worker != nil || capacity < 1 || capacity > len(p.queue) {
+	if p.worker != nil || capacity < 1 || capacity > len(p.queue) || count < 1 || count > len(p.workers) {
 		panic("nogc: invalid pipeline")
 	}
 	p.worker = worker
 	p.capacity = capacity
-	gp := &nogcWorkerG
-	gp.m = &m0
-	gp.goid = 1
-	gp.stack.lo = uintptr(unsafe.Pointer(&nogcWorkerStack[0]))
-	gp.stack.hi = gp.stack.lo + uintptr(len(nogcWorkerStack))
-	gp.stackguard0 = gp.stack.lo + 4096
-	gp.stackguard1 = gp.stackguard0
+	p.count = count
+	const size = len(nogcWorkerStack)
+	for i := range count {
+		w := &p.workers[i]
+		stack := unsafe.Pointer(&nogcWorkerStack[0])
+		if i != 0 {
+			stack = nogcRegionSliceOS(size, size, &w.stackToken)
+		}
+		gp := &w.gp
+		gp.m = &m0
+		gp.goid = uint64(i + 1)
+		gp.stack.lo = uintptr(stack)
+		gp.stack.hi = gp.stack.lo + uintptr(size)
+		gp.stackguard0 = gp.stack.lo + 4096
+		gp.stackguard1 = gp.stackguard0
+	}
 }
 
 // This is the only worker call. The compiler verifies the static target
@@ -55,7 +74,7 @@ func nogcLaunch(capacity int, worker func(chan []byte)) {
 func nogcRunWorker() {
 	defer nogcWorkerExit()
 	nogcPipe.worker(nil)
-	nogcPipe.done = true
+	nogcPipe.workers[nogcPipe.current].done = true
 }
 
 func nogcWorkerExit() {
@@ -67,15 +86,24 @@ func nogcWorkerExit() {
 
 func nogcResume() {
 	p := &nogcPipe
-	p.waiting = false
+	p.current = p.next
+	p.next++
+	if p.next == p.count {
+		p.next = 0
+	}
+	w := &p.workers[p.current]
+	if w.done {
+		panic("nogc: resumed completed worker")
+	}
+	w.waiting = false
 	if nogcStatsEnabled {
 		p.runs++
 	}
-	nogcSwitch(&nogcWorkerG)
-	if !p.done && !p.waiting {
+	nogcSwitch(&w.gp)
+	if !w.done && !w.waiting {
 		nogcPanic()
 	}
-	if p.done && (!p.closed || p.used != 0) {
+	if w.done && (!p.closed || p.used != 0) {
 		panic("nogc: unfinished pipeline")
 	}
 }
@@ -111,30 +139,37 @@ func nogcSend(b []byte) {
 		p.high = max(p.high, uint64(p.used))
 	}
 	if p.used == p.capacity {
-		nogcResume()
+		for p.used != 0 {
+			nogcResume()
+		}
 	}
 }
 
 // Each range iteration ends before this call, including the last one.
 // Clear the old owner before parking or moving the next queue entry.
 func nogcNext() bool {
-	if getg() != &nogcWorkerG {
+	p := &nogcPipe
+	w := &p.workers[p.current]
+	if getg() != &w.gp {
 		panic("nogc: invalid receiver")
 	}
-	p := &nogcPipe
-	nogcRegionReleaseOS(&p.in.token)
-	p.in.data = nil
-	for p.used == 0 {
-		if p.closed {
+	// Preserve batching with a single consumer. Otherwise return to
+	// the dispatcher after exactly one message, even for an empty slice.
+	yield := p.count > 1 && w.in.data != nil
+	nogcRegionReleaseOS(&w.in.token)
+	w.in.data = nil
+	for yield || p.used == 0 {
+		if !yield && p.closed {
 			return false
 		}
-		p.waiting = true
+		w.waiting = true
 		nogcSwitch(&g0)
 		if p.cancel {
 			nogcPanic()
 		}
+		yield = false
 	}
-	p.in = p.queue[p.head]
+	w.in = p.queue[p.head]
 	p.queue[p.head] = nogcMessage{}
 	p.head++
 	if p.head == p.capacity {
@@ -147,30 +182,47 @@ func nogcNext() bool {
 	return true
 }
 
-func nogcCurrent() []byte { return nogcPipe.in.data }
+func nogcCurrent() []byte { return nogcPipe.workers[nogcPipe.current].in.data }
 
 func nogcClose() {
 	p := &nogcPipe
 	p.closed = true
-	nogcResume()
-	if !p.done || p.used != 0 || p.in.data != nil || p.out.data != nil {
+	// A single worker drains the final batch on its last resume. For a
+	// group, finish delivering the batch before joining each stack once.
+	if p.count > 1 {
+		for p.used != 0 {
+			nogcResume()
+		}
+	}
+	for range p.count {
+		nogcResume()
+		w := &p.workers[p.current]
+		if !w.done || w.in.data != nil {
+			panic("nogc: incomplete join")
+		}
+	}
+	if p.used != 0 || p.out.data != nil {
 		panic("nogc: incomplete drain")
 	}
 }
 
-// Installed before launch. A producer panic wakes a parked worker to
-// unwind its own stack. A worker panic instead returns to nogcResume,
-// which unwinds the producer. Release only tokens that still have owners.
+// A producer or worker panic cancels every parked consumer. Resume each
+// one on its own stack to run its defers. Never free a running stack.
 func nogcStop() {
 	p := &nogcPipe
-	if p.waiting {
-		p.cancel = true
-		p.waiting = false
-		nogcSwitch(&nogcWorkerG)
+	p.cancel = true
+	for i := range p.count {
+		w := &p.workers[i]
+		if w.waiting {
+			p.current = i
+			w.waiting = false
+			nogcSwitch(&w.gp)
+		}
+		nogcRegionReleaseOS(&w.in.token)
+		w.in.data = nil
+		nogcRegionReleaseOS(&w.stackToken)
 	}
-	nogcRegionReleaseOS(&p.in.token)
 	nogcRegionReleaseOS(&p.out.token)
-	p.in.data = nil
 	p.out.data = nil
 	for i := range p.queue {
 		nogcRegionReleaseOS(&p.queue[i].token)
