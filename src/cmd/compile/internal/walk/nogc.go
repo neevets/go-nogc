@@ -72,11 +72,14 @@ func byteCapacityBound(n ir.Node) int64 {
 	return 0
 }
 
+// Limit the inline zeroing path to one cache line on amd64.
+const nogcSmallBytes = 64
+
 // Keep diagnostics and lowering on the same small-buffer threshold.
 func makeStackThreshold(n *ir.MakeExpr) int64 {
 	limit := int64(base.Debug.VariableMakeThreshold)
-	if byteRegionTokens[n] != nil && limit == 32 && ir.MaxImplicitStackVarSize >= 64 {
-		return 64
+	if byteRegionTokens[n] != nil && limit == 32 && ir.MaxImplicitStackVarSize >= nogcSmallBytes {
+		return nogcSmallBytes
 	}
 	return limit
 }

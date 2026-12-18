@@ -521,19 +521,26 @@ func walkMakeSlice(n *ir.MakeExpr, init *ir.Nodes) ir.Node {
 			})
 			t.SetNoalg(true)
 			store := typecheck.TempAt(base.Pos, ir.CurFunc, t) // var store struct{_ uintptr[0]; arr [K]E}
-			if bound == 0 {
+			if bound <= nogcSmallBytes {
 				nif.Body.Append(ir.NewAssignStmt(base.Pos, store, nil)) // zero the whole stack temporary
 			}
 			arr := ir.NewSelectorExpr(base.Pos, ir.ODOT, store, field)    // arr = store.arr
 			s := ir.NewSliceExpr(base.Pos, ir.OSLICE, arr, nil, len, cap) // store.arr[:len:cap]
 			nif.Body.Append(ir.NewAssignStmt(base.Pos, slice, s))         // slice = store.arr[:len:cap]
 
-			if bound > 0 {
-				// For byte buffers, zero only the requested capacity. The
-				// rest of the temporary is pointer-free and unreachable.
-				// Clearing just len would expose old bytes on reslicing.
+			if bound > nogcSmallBytes {
+				// Inline a fixed clear for short requests. Use the backing
+				// array, since the user slice may be shorter. Larger
+				// requests must clear the full capacity, not just len.
+				small := ir.NewInt(base.Pos, nogcSmallBytes)
+				size := typecheck.Conv(cap, types.Types[types.TUINT64])
+				short := ir.NewIfStmt(base.Pos, ir.NewBinaryExpr(base.Pos, ir.OLE, size, small), nil, nil)
+				backing := ir.NewSelectorExpr(base.Pos, ir.ODOT, store, field)
+				head := ir.NewSliceExpr(base.Pos, ir.OSLICE, backing, nil, ir.NewInt(base.Pos, nogcSmallBytes), nil)
+				short.Body.Append(ir.NewUnaryExpr(base.Pos, ir.OCLEAR, head))
 				all := ir.NewSliceExpr(base.Pos, ir.OSLICE, slice, nil, cap, nil)
-				nif.Body.Append(ir.NewUnaryExpr(base.Pos, ir.OCLEAR, all))
+				short.Else.Append(ir.NewUnaryExpr(base.Pos, ir.OCLEAR, all))
+				nif.Body.Append(short)
 			}
 			appendWalkStmt(init, typecheck.Stmt(nif))
 
