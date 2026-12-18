@@ -1,92 +1,152 @@
-# Packet binary audit on Linux/amd64
+# Standalone packet audit on Linux/amd64
 
-The [packet program](../src/cmd/compile/internal/test/testdata/nogc/packet/main.go)
-has no imports. It is compiled with `-d=nogcstack,nogcregion=2,nogcstrict=2`.
-The Go runtime starts the collector before the program runs. This build
-cannot claim to be GC-free.
+`GOEXPERIMENT=nogc` builds the [packet probe](../src/cmd/compile/internal/test/testdata/nogc/packet/main.go)
+as a static executable with one thread, a fixed 1 MiB stack and no Go
+collector code. The program still uses a small part of the Go runtime.
+The supported input is a single, import-free `main` package with static
+initialization. Ordinary builds and `GOEXPERIMENT=none` retain the GC.
 
-## Reproduce the audit
+## Reproduce
 
-Build the [fork](nogc.md) and run from its root.
-
-```sh
-audit=src/cmd/compile/internal/test/testdata/nogc/audit.sh
-sh "$audit"
-sh "$audit" --require-no-gc
-```
-
-The first command must pass. It checks that compilation rejects both
-`fmt` and `unsafe` for the expected reason. It builds and runs eleven packet
-sizes from 0 to 131,073 bytes, compares each checksum against a closed-form
-sum, and inspects the final executable. The last command must currently
-exit with status 1 and print `collector still linked`. Ordinary compile,
-execution and disassembly errors also fail the script. Read its output.
-
-The program parses a decimal string at run time. The audit sets it at link
-time with `-X`, avoiding the `os` package. This is a finite probe, not a
-command-line interface. For a single size use these commands.
+[Bootstrap the fork](nogc.md#build-and-try-it) with `GOEXPERIMENT` empty.
+Use a fresh build cache when changing compilers. Run these commands from
+the checkout root on Linux/amd64. Only the target build uses `nogc`.
 
 ```sh
-file=src/cmd/compile/internal/test/testdata/nogc/packet/main.go
+export GOEXPERIMENT= GOTOOLCHAIN=local CGO_ENABLED=0
+dir=src/cmd/compile/internal/test/testdata/nogc
 out=$(mktemp -d)
-CGO_ENABLED=0 ./bin/go build -gcflags=-d=nogcstack,nogcregion=2,nogcstrict=2 \
-    -ldflags=-X=main.size=1500 -o "$out/packet" "$file"
-"$out/packet"  # 187290
-./bin/go tool nm "$out/packet" | grep -E 'runtime\.(gcStart|gcBgMarkWorker|bgsweep|sweepone|writeBarrier)$'
-./bin/go tool objdump -s '^main\.packet$|^runtime\.(schedinit|main|gcenable|nogcRegionSliceOS)$' "$out/packet"
+./bin/go build -o "$out/normal" "$dir/packet/main.go"
+GOEXPERIMENT=nogc ./bin/go build -o "$out/packet" "$dir/packet/main.go"
+"$out/normal"
+"$out/packet"
+wc -c "$out/normal" "$out/packet"
+./bin/go tool nm "$out/packet"
+./bin/go tool objdump -s '^_rt0_amd64_linux$|^main\.packet$|^runtime\.(main|schedinit|nogcRegionSliceOS|nogcRunDefers)$' "$out/packet"
+sh "$dir/audit.sh"
+sh "$dir/audit.sh" --require-no-gc
+python3 "$dir/compare.py"
 ```
 
-## What the linked code does
+Both programs print `187290` to standard error. The probe parses a decimal
+string at run time, with a default of 1,500 bytes and a limit of 1 MiB.
+Use `-ldflags=-X=main.size=131073` to exercise a large uncached mapping.
+The expected sum there is `16711680`.
 
-These are observations from Go 1.27.5 on Linux/amd64, with cgo disabled.
-The script prints the concrete source positions and call targets.
+The first audit retains the normal runtime while enabling the three
+package flags. It expects to find the collector. The second audit selects
+the standalone target without any compiler flags. Both commands should
+exit successfully. The stricter audit requires `timeout`, an address-space
+limit via `ulimit -v` and unstripped Go executables.
 
-| Code | Evidence in the binary | Consequence |
-| --- | --- | --- |
-| [runtime.rt0_go](../src/runtime/asm_amd64.s) | Calls `schedinit`, `newproc` and `mstart` | Scheduler state exists before application code. |
-| [runtime.schedinit](../src/runtime/proc.go) | Calls `mallocinit` and `gcinit`. The inlined initialization code also calls `makeslice` and write barriers. | Startup needs a separate allocation strategy. |
-| [runtime.gcinit](../src/runtime/mgc.go) | Initializes the pacer, sweep state, mark queues and locks. | The linked binary contains collector state even for an import-free package. |
-| [runtime.main](../src/runtime/proc.go) | Calls `gcenable`, then `makechan`. | Avoiding heap allocation inside the packet loop cannot remove startup allocations. |
-| [runtime.gcenable](../src/runtime/mgc.go) | Calls `makechan`, `newobject`, `gcWriteBarrier1` and `newproc`. Starts sweeping and scavenging before enabling GC. | The process has background GC services. |
-| `main.packet` | Calls `nogcRegionSliceOS`. The direct allocation path reaches `sysAlloc` without a direct `makeslice` or `mallocgc` call. | The packet backing store can avoid the Go heap. The indirect cleanup, `deferreturn` and stack growth are still reachable. |
-| [runtime.sysAlloc](../src/runtime/mem.go) | Accounts memory in `memstats.other_sys` and `gcController.mappedReady`. | OS mappings still depend on runtime accounting. |
+## What changes in the target
 
-The symbol table also contains `gcStart`, `gcBgMarkWorker`, `gcMarkDone`,
-`bgsweep`, `sweepone` and `writeBarrier`. Presence proves this executable
-contains the collector. It does not show how many cycles ran. Conversely,
-zero measured cycles or a short symbol denylist cannot prove absence.
+1. **Build configuration.** [buildcfg](../src/internal/buildcfg/exp.go)
+   recognizes the literal `nogc` before applying the `no` prefix rule.
+   `nonogc` turns it off. Other OS and architecture pairs fail early.
+   The canonical experiment string participates in the existing Go build
+   cache keys. The audit checks three distinct `internal/goexperiment`
+   build IDs in one cache. The go command rejects a tag-only selection,
+   which would leave the assembler and compiler in different modes.
+2. **Entry and exit.** The [Linux entry stub](../src/runtime/rt0_linux_amd64.s)
+   initializes TLS, `g0`, `m0`, the fixed stack and a 4 KiB guard reserve.
+   [schedinit](../src/runtime/proc.go) sets the 4 KiB page size. The
+   standalone `runtime.main` calls `main.main` and exits. This path skips
+   `mallocinit`, `gcinit`, `gcenable`, channels, scheduling and GC workers.
+   It consumes no argv or environment strings. Stack overflow exits 70
+   directly from `morestack`. There is no stack growth or relocation.
+3. **Storage and cleanup.** The [compiler](../src/cmd/compile/internal/base/flag.go)
+   enables `-d=nogcstack,nogcregion=2,nogcstrict=2` for application code.
+   Eligible byte buffers use stack storage, the 1 MiB static pool or
+   [anonymous mappings](../src/runtime/nogcregion_linux_amd64.go).
+   [sysAlloc and sysFree](../src/runtime/mem.go) bypass `memstats` and
+   `gcController.mappedReady`. Release returns slots and mappings to their
+   owners. The three four-entry mapping caches retain at most 784 KiB.
+   Larger mappings go straight to `munmap`. Mapping failure is fatal.
+4. **Control flow and pointers.** The compiler disables open-coded application
+   defers and the SSA write-barrier pass only for this target. It keeps
+   escape analysis and stack maps. A [compiler check](../src/cmd/compile/internal/walk/nogctarget.go)
+   requires a static function or closure for each stack defer. The
+   [defer runner](../src/runtime/panic.go) removes a record before calling
+   it, so a second panic cannot invoke it twice. User defers can read a
+   borrowed slice before the hidden release runs. Supported panics drain
+   the records, print a fixed message and exit 2. There is no recovery.
+5. **Link check.** After the normal reachability traversal reaches a fixed
+   point, the [linker](../src/cmd/link/internal/ld/nogc.go) checks the
+   entry point, linking mode, init tasks, reachable text and data references.
+   Only compiler-generated Go application code and explicitly reviewed
+   support routines are accepted. This includes the assembler helpers.
+   The linker rejects collector and barrier state, unreviewed runtime code
+   and indirect call relocations outside the single checked callback in
+   `runtime.nogcRunDefers`. Diagnostics include the path from the root
+   for rejected reachable symbols. Stripping the output cannot bypass this check.
 
-## Steps to a standalone target
+The ordinary runtime still initializes its heap, starts GC services and
+emits pointer write barriers. Disabling barriers in that runtime would
+be unsafe. The standalone program has no concurrent collector, no movable
+stack and no general Go heap. The allocator exposes only pointer-free
+byte storage. The checks rely on the fork's own compiler, assembler and
+runtime. They do not certify arbitrary object files.
 
-1. **Separate the build mode.** Add a Linux/amd64 target mode and distinct
-   cache identity in [buildcfg](../src/internal/buildcfg/exp.go). The parser
-   currently treats `no` as a negation prefix. Test the exact spelling
-   `GOEXPERIMENT=nogc`, default builds and `GOEXPERIMENT=none` separately.
-   Keep the host toolchain on normal Go. Fail unsupported targets early.
-2. **Replace startup first.** Start one thread with bounded bootstrap
-   storage, a defined stack limit and explicit exit. Parse a run-time packet
-   size without `os`. Account for argument storage, stack overflow, page
-   mappings and cleanup. Reject unsupported goroutines, runtime initializers,
-   reflection, cgo, finalizers and arbitrary assembly until audited.
-3. **Isolate allocation.** Separate the mapping backend from GC controller
-   counters. Use pointer-free accounting, explicit size limits and a defined
-   failure path. Keep deterministic release on normal and exceptional exits.
-   Preserve stack maps wherever stacks can move. Audit panic formatting and
-   the implicit calls introduced by `defer`.
-4. **Prove reachability before disabling barriers.** Extend the
-   [linker traversal](../src/cmd/link/internal/ld/deadcode.go) to record
-   initialization roots, direct calls, wrappers, interface targets, closures,
-   indirect calls and assembly edges. Reject unclassified edges with a path
-   back to the root. Exclude the collector and the
-   [write-barrier pass](../src/cmd/compile/internal/ssa/writebarrier.go)
-   only in the verified target. Turning off barriers in the ordinary runtime
-   can corrupt live data.
-5. **Require positive and negative evidence.** Inspect the unstripped
-   binary, enforce the linker proof, and run the packet checksum and
-   exhaustion tests over a long interval. Instrument new mappings, live
-   bytes and releases. Reject a dependency that allocates, an escaping
-   view, unclassified indirect calls and collector references. Keep the
-   current failing collector check as a regression test for normal Go.
+## Evidence
 
-`GOEXPERIMENT=nogc` is a proposed interface. This branch implements the
-audit and package-level checks. It does not provide that build mode yet.
+A clean bootstrap using Go 1.26.12 built Go 1.27.5 on Linux/amd64.
+The [audit script](../src/cmd/compile/internal/test/testdata/nogc/audit.sh)
+passed in both modes.
+
+- All 11 checksums matched at 0, 32, 33, 64, 65, 1,500, 2,048, 2,049,
+  65,536, 65,537 and 131,073 bytes. The normal, `none` and `nogc` builds
+  also produced the same default checksum.
+- The standalone symbol table and disassembly had no `gcStart`,
+  `gcBgMarkWorker`, `bgsweep`, `sweepone`, `writeBarrier`, `gcWriteBarrier`
+  or Go heap allocator. The binary still carries pointer metadata such as
+  `runtime.gcbits.*`, `gcdata`, `gcbss` and `gcmask.*`. These data describe
+  layouts. There is no executable marking or sweeping routine to use them.
+- Disassembly showed direct calls to `sysMmap` and `sysMunmap` and one
+  indirect `CALL AX` in `nogcRunDefers`. A global pointer store retained
+  `runtime.writeBarrier` in the normal control. The standalone version
+  produced the same value without a barrier even with `-wb=true`.
+- Under a 16 MiB address-space limit the [cleanup probe](../src/cmd/compile/internal/test/testdata/nogc/standalone/cleanup.go)
+  ran 128 batches, with 513 simultaneous 1,500-byte slices and separate
+  batches of 17 × 64 KiB, 9 × 65,537 bytes and 2 × 131,073 bytes. It
+  checked zeroing, aliasing and cleanup order on return, panic, nested
+  panic, invalid length and bounds failure. Induced mapping failure exited
+  2 and stack exhaustion exited 70.
+- The negative cases rejected `fmt`, `unsafe`, an escaping slice, dynamic
+  initialization, a heap-backed integer slice, application assembly, an
+  indirect function call, an indirect defer, a loop defer, `recover` and
+  a goroutine.
+
+### Process measurements
+
+The [comparison script](../src/cmd/compile/internal/test/testdata/nogc/compare.py)
+uses the same unmodified source and unstripped binaries for both builds.
+One run on the build host gave the following results.
+
+| Target | File bytes | RSS at println | Threads | Median launch to exit |
+| --- | ---: | ---: | ---: | ---: |
+| Normal | 1,900,730 | 1,860 KiB | 5 | 662.5 µs |
+| `nogc` | 65,841 | 52 KiB | 1 | 126.6 µs |
+
+Timing includes process creation, startup, one packet, output capture and
+exit. It uses 101 runs per executable in alternating order after five
+warmups. The script separately takes five RSS samples using Linux
+`/proc/PID/smaps_rollup` while the final write is blocked on a full pipe.
+It requires readable thread `wchan` files. RSS is a snapshot after the
+packet returns. It excludes untouched pages of the reserved stack and
+pool. File sizes vary with paths and build information. These measurements
+cannot predict service throughput, peak memory or isolated GC cost.
+
+## Limits and next checks
+
+This prototype excludes imports, dynamic initialization, cgo, goroutines,
+arbitrary assembly, instrumentation and unaudited indirect calls. Even
+valid import-free Go can need an unreviewed helper and fail to link.
+Signals and hardware faults such as a nil-pointer dereference do not have
+the usual Go panic translation. Fatal allocation failure and stack overflow
+exit without unwinding. Standard panic values and stack traces are unavailable.
+
+The address-space stress test detects large leaks. It does not count
+individual mapping lifetimes. Add direct mapping and release counters,
+fault-path tests and a lifetime design for escaping views before expanding
+the supported subset.

@@ -3,8 +3,10 @@
 Experimental fork of Go 1.27.5. Local byte slices can use stack storage,
 a fixed pool or Linux/amd64 OS mappings with automatic cleanup. The compiler
 can report and reject potential Go heap allocations at byte slice make sites.
-All options are off by default. **The runtime still starts the Go garbage
-collector.**
+Ordinary builds retain the Go collector. On Linux/amd64, `GOEXPERIMENT=nogc`
+builds a [standalone packet executable](doc/nogc-audit.md) with one thread,
+a fixed stack and no collector code. The prototype accepts a narrow,
+import-free subset of Go and rejects unsupported runtime paths at link time.
 
 [Build the fork, run the tests and reproduce the measurements](doc/nogc.md)
 

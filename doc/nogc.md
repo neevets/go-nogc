@@ -1,8 +1,9 @@
 # go-nogc compiler experiments
 
 The first target is a packet handler that reuses local byte buffers without
-changing Go syntax. Programs built with this fork still include the GC.
-The [packet binary audit](nogc-audit.md) identifies the remaining GC paths.
+changing Go syntax. The package flags below retain the normal Go runtime.
+The separate [standalone target and binary audit](nogc-audit.md) use
+`GOEXPERIMENT=nogc` for an import-free Linux/amd64 executable.
 
 ## Build and try it
 
@@ -12,6 +13,7 @@ Run these commands from the root of the `exp/nogc` checkout with a compatible
 Go compiler on your path.
 
 ```sh
+export GOEXPERIMENT=
 export GOROOT_BOOTSTRAP="$(go env GOROOT)"
 export GOTOOLCHAIN=local
 export GOCACHE="$(mktemp -d)"
@@ -263,6 +265,9 @@ wall time divided by total operations across workers. It cannot establish tail l
 
 ## Next milestone
 
-Follow the [startup audit and implementation plan](nogc-audit.md) to
-separate the executable from the normal runtime. The collector exclusion
-check is expected to fail until that work is complete.
+The [standalone packet audit](nogc-audit.md) now passes on Linux/amd64.
+Keep both its normal and standalone controls in regression testing.
+Before broadening the subset, measure live mappings and cached bytes
+directly and implement an explicit policy for synchronous faults.
+Returning a borrowed buffer or sending one to another goroutine still
+requires a lifetime and ownership design.
