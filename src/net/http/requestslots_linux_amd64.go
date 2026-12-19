@@ -63,8 +63,9 @@ func (a *requestSlots) postponed() bool { return a.plain }
 const maxIdleRequestSlots = 64
 
 type requestSlotCache struct {
-	mu   sync.Mutex
-	idle []*requestSlot
+	mu    sync.Mutex
+	idle  []*requestSlot
+	conns []*privateTCP
 }
 
 func (p *requestSlotCache) get() *requestSlot {
@@ -89,6 +90,9 @@ func (c *conn) releaseRequestSlot() {
 	c.lastMethod = ""
 	if !a.ready || !a.plain || a.slot == nil || c.curReq.Load() != nil {
 		return
+	}
+	if owner := c.lifetime.owner; owner != nil && owner.ctx == nil {
+		owner.complete = true
 	}
 	// reset has cleared all typed fields and both maps. Scrub the
 	// remaining private byte arrays before changing clients.
@@ -175,7 +179,7 @@ func (a *requestSlots) serve(s *Server, w *response) {
 	if !private || r.Body != NoBody || r.Method != "GET" && r.Method != "HEAD" || len(r.Header) > 8 {
 		a.slot = nil
 		if a.plain {
-			r.ctx, w.cancelCtx = context.WithCancel(r.ctx)
+			r.ctx, w.cancelCtx = context.WithCancel(w.conn.connectionContext(r.ctx))
 			w.conn.r.startBackgroundRead()
 		}
 		if slotStats {
@@ -186,6 +190,9 @@ func (a *requestSlots) serve(s *Server, w *response) {
 		// one string, permanently detach the input slab. Existing
 		// strings keep it alive and it cannot be overwritten.
 		if !text {
+			if w.conn != nil && w.conn.privateTCP() {
+				w.conn.lifetime.owner.publishedText = true
+			}
 			a.slot.text = nil
 		} else if a.slot.text == nil {
 			// Start borrowing on the next keep-alive iteration.

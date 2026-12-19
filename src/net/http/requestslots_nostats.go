@@ -10,6 +10,6 @@ import "sync/atomic"
 
 const slotStats = false
 
-var slotReuses, slotFallbacks, slotText, slotHandoffs atomic.Uint64
+var slotReuses, slotFallbacks, slotText, slotHandoffs, connHandoffs, connFallbacks atomic.Uint64
 
 func recordPrivateSlot() {}

@@ -253,7 +253,8 @@ var (
 
 // A conn represents the server side of an HTTP connection.
 type conn struct {
-	slots requestSlots
+	lifetime connLifetime
+	slots    requestSlots
 	// server is the server on which the connection arrived.
 	// Immutable; never nil.
 	server *Server
@@ -1106,6 +1107,9 @@ func (c *conn) readRequest(ctx context.Context) (w *response, err error) {
 	if useRequestSlots && c.slots.deferWatch(c, req) {
 		cancelCtx = func() {}
 	} else {
+		if useRequestSlots {
+			ctx = c.connectionContext(ctx)
+		}
 		ctx, cancelCtx = context.WithCancel(ctx)
 	}
 	req.ctx = ctx
@@ -1836,9 +1840,9 @@ func (c *conn) finalFlush() {
 }
 
 // Close the connection.
-func (c *conn) close() {
+func (c *conn) close() error {
 	c.finalFlush()
-	c.rwc.Close()
+	return c.rwc.Close()
 }
 
 // rstAvoidanceDelay is the amount of time we sleep after closing the
@@ -1977,12 +1981,19 @@ func isCommonNetReadError(err error) bool {
 // Serve a new connection.
 func (c *conn) serve(ctx context.Context) {
 	if ra := c.rwc.RemoteAddr(); ra != nil {
-		c.remoteAddr = ra.String()
+		if useRequestSlots && c.privateTCP() {
+			c.remoteAddr = c.privateRemoteAddr(ra)
+		} else {
+			c.remoteAddr = ra.String()
+		}
 	}
-	ctx = context.WithValue(ctx, LocalAddrContextKey, c.rwc.LocalAddr())
+	if !useRequestSlots || !c.privateTCP() {
+		ctx = context.WithValue(ctx, LocalAddrContextKey, c.rwc.LocalAddr())
+	}
 	var inFlightResponse *response
 	defer func() {
-		if err := recover(); err != nil && err != ErrAbortHandler {
+		err := recover()
+		if err != nil && err != ErrAbortHandler {
 			const size = 64 << 10
 			buf := make([]byte, size)
 			buf = buf[:runtime.Stack(buf, false)]
@@ -1997,8 +2008,11 @@ func (c *conn) serve(ctx context.Context) {
 				inFlightResponse.conn.r.abortPendingRead()
 				inFlightResponse.reqBody.Close()
 			}
-			c.close()
+			closeErr := c.close()
 			c.setState(c.rwc, StateClosed, runHooks)
+			if useRequestSlots && err == nil && closeErr == nil {
+				c.recyclePrivate()
+			}
 		}
 	}()
 
@@ -2076,11 +2090,16 @@ func (c *conn) serve(ctx context.Context) {
 		}
 	}
 
-	ctx, cancelCtx := context.WithCancel(ctx)
-	c.cancelCtx = cancelCtx
-	defer cancelCtx()
-
-	c.r = &connReader{conn: c, rwc: c.rwc}
+	if useRequestSlots && c.privateTCP() {
+		// A fallback can replace cancelCtx during dispatch.
+		defer func() { c.cancelCtx() }()
+	} else {
+		var cancelCtx context.CancelFunc
+		ctx, cancelCtx = context.WithCancel(ctx)
+		c.cancelCtx = cancelCtx
+		defer cancelCtx()
+		c.r = &connReader{conn: c, rwc: c.rwc}
+	}
 	c.bufr = newBufioReader(c.r)
 	c.bufw = newBufioWriterSize(checkConnErrorWriter{c}, 4<<10)
 
@@ -3647,8 +3666,19 @@ func (s *Server) Serve(l net.Listener) error {
 	var tempDelay time.Duration // how long to sleep on accept failure
 
 	ctx := context.WithValue(baseCtx, ServerContextKey, s)
+	var tcp *net.TCPListener
+	if useRequestSlots {
+		tcp = s.privateListener(origListener)
+	}
 	for {
-		rw, err := l.Accept()
+		var c *conn
+		var rw net.Conn
+		var err error
+		if useRequestSlots && tcp != nil {
+			c, err = s.acceptPrivate(tcp)
+		} else {
+			rw, err = l.Accept()
+		}
 		if err != nil {
 			if s.shuttingDown() {
 				return ErrServerClosed
@@ -3669,16 +3699,22 @@ func (s *Server) Serve(l net.Listener) error {
 			return err
 		}
 		connCtx := ctx
-		if cc := s.ConnContext; cc != nil {
-			connCtx = cc(connCtx, rw)
-			if connCtx == nil {
-				panic("ConnContext returned nil")
+		if !useRequestSlots || c == nil {
+			if cc := s.ConnContext; cc != nil {
+				connCtx = cc(connCtx, rw)
+				if connCtx == nil {
+					panic("ConnContext returned nil")
+				}
 			}
+			c = s.newConn(rw)
 		}
 		tempDelay = 0
-		c := s.newConn(rw)
 		c.setState(c.rwc, StateNew, runHooks) // before Serve can return
-		go c.serve(connCtx)
+		if useRequestSlots && tcp != nil {
+			c.launchPrivate(connCtx)
+		} else {
+			go c.serve(connCtx)
+		}
 	}
 }
 

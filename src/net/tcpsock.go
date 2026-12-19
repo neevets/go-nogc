@@ -287,6 +287,13 @@ func (c *TCPConn) MultipathTCP() (bool, error) {
 }
 
 func newTCPConn(fd *netFD, keepAliveIdle time.Duration, keepAliveCfg KeepAliveConfig, preKeepAliveHook func(*netFD), keepAliveHook func(KeepAliveConfig)) *TCPConn {
+	c := &TCPConn{conn{fd}}
+	c.initTCP(keepAliveIdle, keepAliveCfg, preKeepAliveHook, keepAliveHook)
+	return c
+}
+
+func (c *TCPConn) initTCP(keepAliveIdle time.Duration, keepAliveCfg KeepAliveConfig, preKeepAliveHook func(*netFD), keepAliveHook func(KeepAliveConfig)) {
+	fd := c.fd
 	setNoDelay(fd, true)
 	if !keepAliveCfg.Enable && keepAliveIdle >= 0 {
 		keepAliveCfg = KeepAliveConfig{
@@ -294,7 +301,6 @@ func newTCPConn(fd *netFD, keepAliveIdle time.Duration, keepAliveCfg KeepAliveCo
 			Idle:   keepAliveIdle,
 		}
 	}
-	c := &TCPConn{conn{fd}}
 	if keepAliveCfg.Enable {
 		if preKeepAliveHook != nil {
 			preKeepAliveHook(fd)
@@ -304,7 +310,6 @@ func newTCPConn(fd *netFD, keepAliveIdle time.Duration, keepAliveCfg KeepAliveCo
 			keepAliveHook(keepAliveCfg)
 		}
 	}
-	return c
 }
 
 // DialTCP acts like [Dial] for TCP networks.

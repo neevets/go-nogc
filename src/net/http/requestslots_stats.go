@@ -10,10 +10,10 @@ import "sync/atomic"
 
 const slotStats = true
 
-var slotReuses, slotFallbacks, slotPrivate, slotText, slotHandoffs atomic.Uint64
+var slotReuses, slotFallbacks, slotPrivate, slotText, slotHandoffs, connHandoffs, connFallbacks atomic.Uint64
 
 func recordPrivateSlot() {
 	if n := slotPrivate.Add(1); n%100000 == 0 {
-		print("http private=", n, " reused=", slotReuses.Load(), " fallback=", slotFallbacks.Load(), " text=", slotText.Load(), " handoffs=", slotHandoffs.Load(), "\n")
+		print("http private=", n, " reused=", slotReuses.Load(), " fallback=", slotFallbacks.Load(), " text=", slotText.Load(), " handoffs=", slotHandoffs.Load(), " tcp=", connHandoffs.Load(), " promoted=", connFallbacks.Load(), "\n")
 	}
 }
