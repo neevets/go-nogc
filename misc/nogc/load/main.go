@@ -29,7 +29,9 @@ var (
 	server    = flag.String("server", "", "executable under test")
 	reference = flag.String("reference", "", "ordinary http-echo reference executable")
 	match     = flag.Bool("match", false, "test routefilter instead of http-echo")
-	clients   = flag.Int("clients", 16, "persistent connections")
+	clients   = flag.Int("clients", 16, "concurrent clients")
+	reconnect = flag.Int("reconnect", 0, "renew HTTP connections after this many requests per client, 0 keeps them open")
+	alternate = flag.Bool("alternate", false, "alternate HTTP routes within each client")
 	count     = flag.Int("n", 100000, "operations in ten equal rounds")
 )
 
@@ -229,6 +231,9 @@ func main() {
 	if *clients < 1 || *match && *clients > 4 || *count < 10 || *count%10 != 0 || (*count/10)%*clients != 0 {
 		panic("use n divisible by ten times the client count and at most four clients for routefilter")
 	}
+	if *reconnect < 0 || *match && (*reconnect != 0 || *alternate) {
+		panic("reconnect must be nonnegative and HTTP options require http-echo")
+	}
 	req := requests()
 	valid := make(map[response]bool)
 	stop, done := make(chan struct{}), make(chan struct{})
@@ -288,8 +293,17 @@ func main() {
 		for i, c := range workers {
 			wg.Go(func() {
 				for j := round*batch + i; j < (round+1)*batch; j += len(workers) {
+					seq := j / len(workers)
 					k := j % len(req)
+					if *alternate {
+						k = (i + seq) % len(req)
+					}
 					t := time.Now()
+					if *reconnect > 0 && seq > 0 && seq%*reconnect == 0 {
+						check(c.Close())
+						c = dial(p)
+						workers[i] = c
+					}
 					wire := c.exchange(req[k])
 					times[j] = time.Since(t).Nanoseconds()
 					seen[i][response{k, wire}]++
@@ -315,6 +329,10 @@ func main() {
 				fmt.Printf("unmatched count=%d request=%d raw=%q\n", n, key.index, key.wire)
 			}
 		}
+	}
+	if *reconnect > 0 {
+		perClient := 1 + (*count / *clients - 1) / *reconnect
+		fmt.Printf("connections=%d reconnect=%d alternate=%t\n", *clients*perClient, *reconnect, *alternate)
 	}
 	slices.Sort(times)
 	q := func(rank int) float64 { return float64(times[(rank*len(times)+999)/1000-1]) / 1000 }
