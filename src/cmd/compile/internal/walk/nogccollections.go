@@ -53,7 +53,7 @@ func planCollections(fn *ir.Func) map[*ir.MakeExpr]*collection {
 		switch m.Op() {
 		case ir.OMAKEMAP:
 			t := m.Type()
-			if t.Key() != types.Types[types.TUINT64] || t.Elem() != types.Types[types.TINT64] ||
+			if (t.Key() != types.Types[types.TUINT64] && t.Key() != types.Types[types.TSTRING]) || t.Elem() != types.Types[types.TINT64] ||
 				(!ir.IsSmallIntConst(m.Len) && m.Len.Type() != types.Types[types.TINT]) || !c.exclusive(fn) {
 				return
 			}
@@ -166,6 +166,9 @@ func (c *collection) exclusive(fn *ir.Func) bool {
 // Neither a Go map header nor a pointer into a bucket escapes to user code.
 func (c *collection) lowerMap(fn *ir.Func, token *ir.Name) {
 	call := func(n ir.Node, name string, args ...ir.Node) ir.Node {
+		if c.name.Type().Key().IsString() && name != "nogcMapLen" {
+			name = "nogcText" + name[4:]
+		}
 		pos := n.Pos()
 		args = append([]ir.Node{typecheck.NodAddrAt(pos, token)}, args...)
 		r := typecheck.Call(pos, typecheck.LookupRuntime(name), args, false).(*ir.CallExpr)
@@ -221,5 +224,36 @@ func (c *collection) lowerMap(fn *ir.Func, token *ir.Name) {
 	ir.EditChildren(fn, edit)
 	if base.Debug.NoGCReport != 0 {
 		base.WarnfAt(c.def.Pos(), "nogc: local scalar map with region-backed free list")
+	}
+}
+
+// Mark only the puts of an exclusive local map before escape analysis.
+// Its lowered store copies every key byte. If lowering fails, reject the
+// original put rather than passing temporary strings to a Go map.
+func MarkNoGCMapKeys(funcs []*ir.Func) {
+	for _, fn := range funcs {
+		ir.Visit(fn, func(n ir.Node) {
+			a, ok := n.(*ir.AssignStmt)
+			if !ok || !a.Def {
+				return
+			}
+			x, ok := a.X.(*ir.Name)
+			if !ok || x.Class != ir.PAUTO || x.Curfn != fn || x.Addrtaken() {
+				return
+			}
+			m, ok := a.Y.(*ir.MakeExpr)
+			if !ok || m.Op() != ir.OMAKEMAP || m.Type().Key() != types.Types[types.TSTRING] || m.Type().Elem() != types.Types[types.TINT64] {
+				return
+			}
+			c := collection{def: a, name: x, alloc: m}
+			if !c.exclusive(fn) {
+				return
+			}
+			ir.Visit(fn, func(n ir.Node) {
+				if idx, ok := n.(*ir.IndexExpr); ok && idx.Op() == ir.OINDEXMAP && idx.X == x && idx.Assigned {
+					idx.NoGCCopyKey = true
+				}
+			})
+		})
 	}
 }

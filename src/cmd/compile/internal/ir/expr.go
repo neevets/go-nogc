@@ -320,10 +320,11 @@ func (n *ConvExpr) SetOp(op Op) {
 // An IndexExpr is an index expression X[Index].
 type IndexExpr struct {
 	miniExpr
-	X        Node
-	Index    Node
-	RType    Node `mknode:"-"` // see reflectdata/helpers.go
-	Assigned bool
+	X           Node
+	Index       Node
+	RType       Node `mknode:"-"` // see reflectdata/helpers.go
+	Assigned    bool
+	NoGCCopyKey bool // strict regional map copies all string key bytes
 }
 
 func NewIndexExpr(pos src.XPos, x, index Node) *IndexExpr {

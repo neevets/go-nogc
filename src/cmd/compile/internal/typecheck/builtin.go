@@ -275,10 +275,22 @@ var runtimeDecls = [...]struct {
 	{"nogcStop", funcTag, 9},
 	{"nogcServe", funcTag, 185},
 	{"nogcByteString", funcTag, 186},
+	{"nogcTextMapInit", funcTag, 172},
+	{"nogcTextMapGet", funcTag, 187},
+	{"nogcTextMapRead", funcTag, 188},
+	{"nogcTextMapStore", funcTag, 189},
+	{"nogcTextMapDelete", funcTag, 190},
+	{"nogcFormatInteger", funcTag, 193},
+	{"nogcBufferLen", funcTag, 196},
+	{"nogcBufferReset", funcTag, 197},
+	{"nogcBufferView", funcTag, 198},
+	{"nogcBufferWrite", funcTag, 199},
+	{"nogcBufferWriteString", funcTag, 200},
+	{"nogcBufferWriteByte", funcTag, 201},
 }
 
 func runtimeTypes() []*types.Type {
-	var typs [187]*types.Type
+	var typs [202]*types.Type
 	typs[0] = types.ByteType
 	typs[1] = types.NewPtr(typs[0])
 	typs[2] = types.Types[types.TANY]
@@ -466,6 +478,21 @@ func runtimeTypes() []*types.Type {
 	typs[184] = newSig(nil, params(typs[42]))
 	typs[185] = newSig(params(typs[13], typs[13], typs[13], typs[13], typs[9]), params(typs[13]))
 	typs[186] = newSig(params(typs[1], typs[13], typs[168]), params(typs[30]))
+	typs[187] = newSig(params(typs[168], typs[30]), params(typs[22], typs[6]))
+	typs[188] = newSig(params(typs[168], typs[30]), params(typs[22]))
+	typs[189] = newSig(params(typs[168], typs[30], typs[22], typs[13]), nil)
+	typs[190] = newSig(params(typs[168], typs[30]), nil)
+	typs[191] = types.NewArray(typs[0], 65)
+	typs[192] = types.NewPtr(typs[191])
+	typs[193] = newSig(params(typs[192], typs[22], typs[13]), params(typs[42]))
+	typs[194] = types.NewArray(typs[0], 4098)
+	typs[195] = types.NewPtr(typs[194])
+	typs[196] = newSig(params(typs[195]), params(typs[13]))
+	typs[197] = newSig(params(typs[195]), nil)
+	typs[198] = newSig(params(typs[195]), params(typs[42]))
+	typs[199] = newSig(params(typs[195], typs[42]), params(typs[13], typs[2]))
+	typs[200] = newSig(params(typs[195], typs[30]), params(typs[13], typs[2]))
+	typs[201] = newSig(params(typs[195], typs[0]), params(typs[2]))
 	return typs[:]
 }
 

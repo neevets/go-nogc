@@ -50,6 +50,10 @@ func (e *escape) addr(n ir.Node) hole {
 	case ir.OINDEXMAP:
 		n := n.(*ir.IndexExpr)
 		e.discard(n.X)
+		if n.NoGCCopyKey {
+			e.discard(n.Index)
+			break
+		}
 		// Keys used in map assignments must escape.
 		// See "Hashing Pointers" doc in internal/runtime/maps/map.go.
 		e.assignHeap(n.Index, "key of map put", n)

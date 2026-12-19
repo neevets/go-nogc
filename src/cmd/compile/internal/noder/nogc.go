@@ -35,6 +35,10 @@ func checkNoGCUses(m posMap, pkg *types2.Package, info *types2.Info) {
 		name := path + "." + obj.Name()
 		if objabi.NoGCImport(path) {
 			switch x := obj.(type) {
+			case *types2.TypeName:
+				if name == "bytes.Buffer" || name == "strings.Builder" {
+					continue
+				}
 			case *types2.Const:
 				continue
 			case *types2.Var:
@@ -42,7 +46,18 @@ func checkNoGCUses(m posMap, pkg *types2.Package, info *types2.Info) {
 					continue
 				}
 			case *types2.Func:
+				if name == "strconv.Itoa" || name == "strconv.FormatInt" {
+					continue
+				}
 				if recv := x.Signature().Recv(); recv != nil {
+					if ptr, ok := recv.Type().(*types2.Pointer); ok {
+						if t, ok := ptr.Elem().(*types2.Named); ok && (path == "bytes" && t.Obj().Name() == "Buffer" || path == "strings" && t.Obj().Name() == "Builder") {
+							switch obj.Name() {
+							case "Len", "Reset", "WriteString", "WriteByte", "Write", "String":
+								continue
+							}
+						}
+					}
 					if t, ok := recv.Type().(*types2.Named); ok {
 						name = path + "." + t.Obj().Name() + "." + obj.Name()
 					} else {

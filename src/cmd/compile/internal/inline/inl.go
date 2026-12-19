@@ -912,6 +912,21 @@ func TryInlineCall(callerfn *ir.Func, call *ir.CallExpr, bigCaller bool, profile
 	}
 
 	if fn := inlCallee(callerfn, call.Fun, profile, false); fn != nil && typecheck.HaveInlineBody(fn) {
+		// Preserve direct calls until standalone ownership checking.
+		if buildcfg.Experiment.NoGC && base.Debug.NoGCStrict == 2 && fn.Sym() != nil && fn.Sym().Pkg != nil {
+			switch fn.Sym().Pkg.Path {
+			case "bytes", "strings":
+				if recv := fn.Type().Recv(); recv != nil && recv.Type.IsPtr() {
+					if s := recv.Type.Elem().Sym(); s != nil && (s.Name == "Buffer" || s.Name == "Builder") {
+						return nil
+					}
+				}
+			case "strconv":
+				if fn.Sym().Name == "Itoa" || fn.Sym().Name == "FormatInt" {
+					return nil
+				}
+			}
+		}
 		// Keep the checked body limit visible to the HTTP ownership pass.
 		if (buildcfg.Experiment.ProcessHeap || base.Flag.Race && base.Debug.HTTPOwnership != 0) &&
 			fn.Sym() != nil && fn.Sym().Pkg != nil && fn.Sym().Name == "MaxBytesReader" && fn.Sym().Pkg.Path == "net/http" {

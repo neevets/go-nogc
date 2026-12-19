@@ -235,6 +235,9 @@ func (versionFlag) Set(s string) error {
 		if buildcfg.Experiment.ProcessHeap {
 			p += " httpownership=4"
 		}
+		if buildcfg.Experiment.NoGC {
+			p += " nogctext=1"
+		}
 		if strings.Contains(buildcfg.Version, "devel") {
 			p += " buildID=" + buildID
 		}

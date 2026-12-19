@@ -88,6 +88,9 @@ func makeStackThreshold(n *ir.MakeExpr) int64 {
 // make and copy. A proven bound applies only when lowering uses its guard.
 func checkByteStorage(fn *ir.Func, ro *ir.ReassignOracle) {
 	ir.Visit(fn, func(node ir.Node) {
+		if i, ok := node.(*ir.IndexExpr); ok && i.NoGCCopyKey {
+			base.ErrorfAt(i.Pos(), 0, "nogcstrict: string map requires a private region token")
+		}
 		n, ok := node.(*ir.MakeExpr)
 		if !ok || n.Op() != ir.OMAKESLICE || !n.Type().Elem().IsKind(types.TUINT8) {
 			return

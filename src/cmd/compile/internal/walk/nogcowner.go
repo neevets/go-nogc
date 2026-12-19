@@ -7,7 +7,6 @@ package walk
 import (
 	"cmd/compile/internal/base"
 	"cmd/compile/internal/ir"
-	"cmd/compile/internal/typecheck"
 	"cmd/compile/internal/types"
 )
 
@@ -20,6 +19,8 @@ type byteConstructor struct {
 	result *ir.Node // the expression containing the original make
 	refs   int
 	calls  []*ir.CallExpr
+	more   []*byteConstructor
+	text   *ir.ConvExpr
 }
 
 // ownedByteField rejects additional pointer-bearing fields, even omitted
@@ -60,10 +61,23 @@ func byteConstructorFor(fn *ir.Func) *byteConstructor {
 	}
 	slot := &ret.Results[0]
 	resultType := t.Result(0).Type
+	var text *ir.ConvExpr
+	if resultType == types.Types[types.TSTRING] {
+		conv, ok := (*slot).(*ir.ConvExpr)
+		if !ok || conv.Op() != ir.OBYTES2STR || len(conv.Init()) != 0 {
+			return nil
+		}
+		text = conv
+		slot = &conv.X
+		resultType = types.NewSlice(types.ByteType)
+	}
 	// Copy scalar arguments or constants verbatim. Reject calls, loads and
 	// other expressions that could change evaluation order around make.
 	if lit, ok := (*slot).(*ir.CompLitExpr); ok && lit.Op() == ir.OSTRUCTLIT {
 		owner := ownedByteField(resultType)
+		if owner == nil && last == 0 {
+			return multiByteConstructor(fn, lit)
+		}
 		if owner == nil || len(lit.Init()) != 0 {
 			return nil
 		}
@@ -85,8 +99,6 @@ func byteConstructorFor(fn *ir.Func) *byteConstructor {
 			return nil
 		}
 		resultType = owner.Type
-	} else if t.NumParams() != 1 {
-		return nil
 	}
 	if view, ok := (*slot).(*ir.SliceExpr); ok {
 		if len(view.Init()) != 0 {
@@ -119,7 +131,7 @@ func byteConstructorFor(fn *ir.Func) *byteConstructor {
 				return nil
 			}
 			index, ok := store.X.(*ir.IndexExpr)
-			if !ok || index.X != b || !ir.IsSmallIntConst(index.Index) || store.Y == nil || store.Y.Op() != ir.OLITERAL {
+			if !ok || index.X != b || !ir.IsSmallIntConst(index.Index) || store.Y == nil || len(store.Y.Init()) != 0 || !constructorScalar(store.Y) {
 				return nil
 			}
 		}
@@ -153,7 +165,81 @@ func byteConstructorFor(fn *ir.Func) *byteConstructor {
 	if uses != 1 {
 		return nil
 	}
-	return &byteConstructor{length: length, alloc: m, result: slot}
+	return &byteConstructor{length: length, alloc: m, result: slot, text: text}
+}
+
+func constructorScalar(n ir.Node) bool {
+	if n.Op() == ir.OLITERAL {
+		return true
+	}
+	x, ok := n.(*ir.Name)
+	return ok && x.Class == ir.PPARAM && x.Type().IsScalar()
+}
+
+// A direct literal may transfer up to four independent region tokens.
+// Require distinct length parameters and explicit backing for every slice.
+func multiByteConstructor(fn *ir.Func, lit *ir.CompLitExpr) *byteConstructor {
+	t := fn.Type()
+	if len(lit.Init()) != 0 {
+		return nil
+	}
+	count := 0
+	for _, f := range lit.Type().Fields() {
+		if f.Type.IsScalar() {
+			continue
+		}
+		if !types.Identical(f.Type, types.NewSlice(types.ByteType)) {
+			return nil
+		}
+		count++
+	}
+	if count < 2 || count > 4 {
+		return nil
+	}
+	var parts []*byteConstructor
+	used := map[int]bool{}
+	for _, elem := range lit.List {
+		field, ok := elem.(*ir.StructKeyExpr)
+		if !ok || len(field.Init()) != 0 || len(field.Value.Init()) != 0 {
+			return nil
+		}
+		if field.Field.Type.IsScalar() {
+			if !constructorScalar(field.Value) {
+				return nil
+			}
+			continue
+		}
+		m, ok := field.Value.(*ir.MakeExpr)
+		if !ok || m.Op() != ir.OMAKESLICE || m.Cap != nil {
+			return nil
+		}
+		index := -1
+		for i, p := range t.Params() {
+			if p.Type == types.Types[types.TINT] && p.Nname == m.Len {
+				index = i
+				break
+			}
+		}
+		if index < 0 || used[index] {
+			return nil
+		}
+		uses := 0
+		ir.Visit(fn, func(n ir.Node) {
+			if n == m.Len {
+				uses++
+			}
+		})
+		if uses != 1 {
+			return nil
+		}
+		used[index] = true
+		parts = append(parts, &byteConstructor{length: index, alloc: m, result: &field.Value})
+	}
+	if len(parts) != count {
+		return nil
+	}
+	parts[0].more = parts[1:]
+	return parts[0]
 }
 
 // MarkNoGCConstructors keeps the allocator visible until specialization.
@@ -205,33 +291,62 @@ func LowerNoGCConstructors(funcs []*ir.Func) {
 			continue // Taking a function value would expose the old ABI.
 		}
 		typ := fn.Type()
-		if len(fn.Dcl) <= c.length {
+		parts := append([]*byteConstructor{c}, c.more...)
+		valid := true
+		// Moving a make into the argument list must not move a
+		// length panic ahead of other side effects. Require plain
+		// arguments after the first allocation and preserve make order.
+		for _, call := range c.calls {
+			if call.GoDefer {
+				valid = false
+			}
+			for _, arg := range call.Args[c.length+1:] {
+				if len(arg.Init()) != 0 || arg.Op() != ir.ONAME && arg.Op() != ir.OLITERAL {
+					valid = false
+				}
+			}
+		}
+		for i, part := range parts {
+			if i != 0 && part.length <= parts[i-1].length {
+				valid = false
+			}
+			if len(fn.Dcl) <= part.length || fn.Dcl[part.length] != typ.Param(part.length).Nname {
+				valid = false
+			}
+		}
+		if !valid {
 			continue
 		}
-		old := fn.Dcl[c.length]
-		if old != typ.Param(c.length).Nname {
-			continue
-		}
-		backing := ir.NewNameAt(old.Pos(), typecheck.Lookup(".nogcBacking"), c.alloc.Type())
-		backing.Curfn, backing.Class = fn, ir.PPARAM
-		backing.SetUsed(true)
-		field := types.NewField(backing.Pos(), backing.Sym(), backing.Type())
-		field.Nname = backing
 		params := append([]*types.Field(nil), typ.Params()...)
-		params[c.length] = field
+		for _, part := range parts {
+			old := fn.Dcl[part.length]
+			backing := ir.NewNameAt(old.Pos(), old.Sym(), part.alloc.Type())
+			backing.Curfn, backing.Class = fn, ir.PPARAM
+			backing.SetUsed(true)
+			field := types.NewField(backing.Pos(), backing.Sym(), backing.Type())
+			field.Nname = backing
+			params[part.length] = field
+			fn.Dcl[part.length] = backing
+			*part.result = backing
+		}
+		if c.text != nil {
+			// No alias to the initialized bytes exists. Propagate the original
+			// allocation through the string result in the escape graph.
+			c.text.SetOp(ir.OBYTES2STRTMP)
+		}
 		fn.Nname.SetType(types.NewSignature(nil, params, typ.Results()))
-		fn.Dcl[c.length] = backing
-		*c.result = backing
 		for _, call := range c.calls {
 			if rewritten[call] {
 				continue
 			}
 			rewritten[call] = true
-			m := ir.Copy(c.alloc).(*ir.MakeExpr)
-			m.CallerOwned = true
-			m.SetPos(call.Pos())
-			m.Len = call.Args[c.length]
-			call.Args[c.length] = m
+			for _, part := range parts {
+				m := ir.Copy(part.alloc).(*ir.MakeExpr)
+				m.CallerOwned = true
+				m.SetPos(call.Pos())
+				m.Len = call.Args[part.length]
+				call.Args[part.length] = m
+			}
 			if base.Debug.NoGCReport != 0 {
 				base.WarnfAt(call.Pos(), "nogc: caller owns backing for %s", ir.FuncName(fn))
 			}

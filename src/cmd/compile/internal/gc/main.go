@@ -294,6 +294,8 @@ func Main(archInit func(*ssagen.ArchInfo)) {
 	deadlocals.Funcs(typecheck.Target.Funcs)
 	if standalone {
 		walk.LowerNoGCConstructors(typecheck.Target.Funcs)
+		walk.LowerNoGCText(typecheck.Target.Funcs)
+		walk.MarkNoGCMapKeys(typecheck.Target.Funcs)
 	}
 
 	// Escape analysis.

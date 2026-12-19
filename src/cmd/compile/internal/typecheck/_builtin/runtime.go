@@ -333,3 +333,16 @@ func nogcClose()
 func nogcStop()
 func nogcServe(listener, workers, limit, timeoutMS int, handler func()) int
 func nogcByteString(src *byte, length int, state *[3]int) string
+
+func nogcTextMapInit(token *[3]int, hint int)
+func nogcTextMapGet(token *[3]int, key string) (int64, bool)
+func nogcTextMapRead(token *[3]int, key string) int64
+func nogcTextMapStore(token *[3]int, key string, value int64, op int)
+func nogcTextMapDelete(token *[3]int, key string)
+func nogcFormatInteger(*[65]byte, int64, int) []byte
+func nogcBufferLen(*[4098]byte) int
+func nogcBufferReset(*[4098]byte)
+func nogcBufferView(*[4098]byte) []byte
+func nogcBufferWrite(*[4098]byte, []byte) (int, any)
+func nogcBufferWriteString(*[4098]byte, string) (int, any)
+func nogcBufferWriteByte(*[4098]byte, byte) any

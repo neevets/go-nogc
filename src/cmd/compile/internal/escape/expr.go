@@ -258,6 +258,11 @@ func (e *escape) exprSkipInit(k hole, n ir.Node) {
 			e.walkFunc(fn)
 		}
 
+	case ir.OBYTES2STRTMP:
+		// A reviewed standalone constructor returns a read-only view of
+		// caller-owned storage. It has the same lifetime as the input.
+		e.expr(k, n.(*ir.ConvExpr).X)
+
 	case ir.ORUNES2STR, ir.OBYTES2STR, ir.OSTR2RUNES, ir.OSTR2BYTES, ir.ORUNESTR:
 		n := n.(*ir.ConvExpr)
 		e.spill(k, n)

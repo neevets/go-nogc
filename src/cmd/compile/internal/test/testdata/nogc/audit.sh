@@ -311,7 +311,7 @@ for pkg in sync io time; do
     reject "nogcstrict: unaudited dependency \"$pkg\"" "import _ \"$pkg\"; func main() {}"
 done
 reject 'nogcstrict: side-effect import' 'import _ "bytes"; func main() {}'
-reject 'unaudited standard library object strconv.Itoa' 'import num "strconv"; func main(){ print(num.Itoa(123)) }'
+reject 'unaudited standard library object strconv.FormatUint' 'import num "strconv"; func main(){ print(num.FormatUint(123,10)) }'
 reject 'unaudited standard library object strings.Clone' 'import . "strings"; func main(){ print(Clone("copy")) }'
 reject 'unaudited standard library object bytes.ErrTooLarge' 'import "bytes"; func main(){ print(bytes.ErrTooLarge) }'
 reject 'unaudited standard library object encoding/binary.bigEndian.AppendUint16' 'import "encoding/binary"; func main(){ print(binary.BigEndian.AppendUint16(nil,1)) }'
@@ -321,6 +321,47 @@ if "$go" tool compile -p main -d=nogcstrict=2 -o "$tmp/bad.o" "$dir/stdpacket/ma
     exit 1
 fi
 grep -F 'nogcstrict: unaudited dependency "bytes"' "$tmp/error"
+
+# Bound storage and compare the observable output with ordinary Go.
+text="$dir/standalone/text.go"
+"$go" build -o "$tmp/ref" "$text"
+"$tmp/ref" >"$tmp/ref.out" 2>&1
+for options in '' -l; do
+    standalone build -gcflags="$options" -tags=nogcstats -o "$tmp/text" "$text"
+    "$tmp/text" >"$tmp/text.out" 2>&1
+    sed '/^collections /d; /^nogcstats /d' "$tmp/text.out" | cmp "$tmp/ref.out" -
+    grep -E '^collections grows=0 deletes=100000 reused=100000 rehashes=[1-9][0-9]*$' "$tmp/text.out"
+    grep -E '^nogcstats .* live=0 cached=0$' "$tmp/text.out"
+    noheap "$tmp/text"
+done
+standalone build -trimpath -ldflags="-s -w -buildid=" -o "$tmp/text-release" "$text"
+"$tmp/text-release" >"$tmp/got.out" 2>&1
+cmp "$tmp/ref.out" "$tmp/got.out"
+echo "text release bytes=$(wc -c <"$tmp/text-release")"
+test "$(wc -c <"$tmp/text-release")" -lt 81920
+reject 'buffer must be a private' 'import "strings"; var saved *strings.Builder; func main(){ var b strings.Builder; saved=&b }'
+reject 'unaudited standard library object' 'import "bytes"; func main(){ var b bytes.Buffer; println(len(b.Bytes())) }'
+reject 'possible heap backing' 'var leak string
+func label(n int, c byte) string { b:=make([]byte,n); b[0]=c; return string(b) }
+func main(){ leak=label(12,65) }'
+reject 'possible heap backing' 'type P struct{ x,y []byte }; var leak []byte
+func pair(n,m int) P { return P{make([]byte,n),make([]byte,m)} }
+func main(){ p:=pair(17,18); leak=p.y }'
+reject 'nogc: collector, heap or write barrier reachable' 'var leak map[string]int64
+func main(){ m:=make(map[string]int64); m["k"]=7; leak=m }'
+for source in \
+    'func main(){ m:=make(map[string]int64); m["01234567890123456789012345678901234567890123456789012345678901234"]=1 }' \
+    'import "strings"; func main(){ var s strings.Builder; for range 4097 { s.WriteByte(97) } }' \
+    'import "strconv"; func main(){ println(strconv.FormatInt(1,37)) }'
+do
+    printf 'package main\n%s\n' "$source" >"$tmp/bounds.go"
+    standalone build -tags=nogcstats -o "$tmp/bounds" "$tmp/bounds.go"
+    rc=0
+    "$tmp/bounds" >"$tmp/error" 2>&1 || rc=$?
+    test "$rc" = 2
+    grep -Fx 'panic: standalone Go program terminated' "$tmp/error"
+    grep -E '^nogcstats .* live=0 cached=0$' "$tmp/error"
+done
 
 # A constructor preserves scalar arguments around its unique owned field.
 owner="$dir/standalone/packet_owner.go"
