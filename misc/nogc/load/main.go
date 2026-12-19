@@ -26,7 +26,7 @@ import (
 )
 
 var (
-	api       = flag.String("api", "", "exercise the JSON fixture: allowed, denied, mixed, post or post-unique")
+	api       = flag.String("api", "", "exercise the JSON fixture: allowed, denied, mixed, post, post-unique, dynamic or hybrid")
 	accessLog = flag.String("accesslog", "", "create and verify a new http-echo access log file")
 	server    = flag.String("server", "", "executable under test")
 	reference = flag.String("reference", "", "ordinary Go reference executable")
@@ -36,6 +36,8 @@ var (
 	alternate = flag.Bool("alternate", false, "alternate HTTP routes within each client")
 	count     = flag.Int("n", 100000, "operations in ten equal rounds")
 )
+
+func runtimeMetrics() bool { return *api == "hybrid" || *api == "dynamic" }
 
 func check(err error) {
 	if err != nil {
@@ -70,9 +72,17 @@ func start(exe string, stdout *os.File) *process {
 			args = append(args, "-text=go-nogc")
 		}
 	}
+	if runtimeMetrics() {
+		args = append(args, "-metrics")
+	}
 	p.cmd = exec.Command(exe, args...)
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
-	p.cmd.Env = append(os.Environ(), "GODEBUG=gctrace=1", "GOGC=100", "GOMEMLIMIT=off")
+	traceMode := "GODEBUG=gctrace=1"
+	if runtimeMetrics() {
+		// Measure actual NumGC deltas. Avoid timing trace output.
+		traceMode = "GODEBUG=gctrace=0"
+	}
+	p.cmd.Env = append(os.Environ(), traceMode, "GOGC=100", "GOMEMLIMIT=off")
 	f, err := os.CreateTemp("", "nogc-trace")
 	check(err)
 	p.trace = f
@@ -147,9 +157,16 @@ func (p *process) finish() {
 	if !*match && !bytes.Contains(trace, []byte(marker)) {
 		panic(string(trace))
 	}
-	fmt.Printf("gc_traces=%d exit=%d\n", len(regexp.MustCompile("(?m)^gc [0-9]+ @").FindAll(trace, -1)), p.cmd.ProcessState.ExitCode())
+	if runtimeMetrics() {
+		if !bytes.Contains(trace, []byte("metrics NumGC=")) || !bytes.Contains(trace, []byte("metrics retained=")) {
+			panic("missing runtime memory counters")
+		}
+		fmt.Printf("exit=%d\n", p.cmd.ProcessState.ExitCode())
+	} else {
+		fmt.Printf("gc_traces=%d exit=%d\n", len(regexp.MustCompile("(?m)^gc [0-9]+ @").FindAll(trace, -1)), p.cmd.ProcessState.ExitCode())
+	}
 	for _, l := range strings.Split(string(trace), "\n") {
-		if strings.HasPrefix(l, "http private=") || strings.HasPrefix(l, "processheap ") || strings.Contains(l, "nogcstats") {
+		if strings.HasPrefix(l, "metrics ") || strings.HasPrefix(l, "http private=") || strings.HasPrefix(l, "processheap ") || strings.HasPrefix(l, "hybridgc ") || strings.Contains(l, "nogcstats") {
 			fmt.Println(l)
 		}
 	}
@@ -196,7 +213,20 @@ func apiCases(mode string) []apiCase {
 		method, auth, body := "GET", "Authorization: Bearer fixture\r\n", ""
 		status := "200 OK"
 		reply := `{"id":"` + id + `","tag":"` + escaped + `","active":true}`
-		switch mode {
+		path, route := "/v1/items/", mode
+		if mode == "hybrid" {
+			// Every connection crosses the proof boundary twice in
+			// eight requests. Three GETs, three POSTs and two dynamic GETs.
+			route = [...]string{"allowed", "post", "allowed", "dynamic", "post", "allowed", "post", "dynamic"}[i]
+		}
+		switch route {
+		case "dynamic":
+			path = "/v1/dynamic/"
+			var codes []string
+			for i := 0; i < len(id); i++ {
+				codes = append(codes, strconv.Itoa(int(id[i])))
+			}
+			reply = `{"codes":[` + strings.Join(codes, ",") + `],"id":"` + id + `","tag":"` + escaped + `"}`
 		case "allowed":
 		case "mixed", "denied":
 			if mode == "denied" || i%2 == 1 {
@@ -214,7 +244,7 @@ func apiCases(mode string) []apiCase {
 		default:
 			panic("unknown -api mode")
 		}
-		req := method + " /v1/items/" + id + " HTTP/1.1\r\nHost: localhost\r\n" + auth + "X-Tag: " + tag + "\r\n\r\n" + body
+		req := method + " " + path + id + " HTTP/1.1\r\nHost: localhost\r\n" + auth + "X-Tag: " + tag + "\r\n\r\n" + body
 		cases = append(cases, apiCase{req, "HTTP/1.1 " + status + "\r\n", "\r\n\r\n" + reply + "\n"})
 	}
 	return cases
