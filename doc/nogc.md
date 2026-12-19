@@ -1,5 +1,11 @@
 # go-nogc compiler experiments
 
+For a service with mixed object lifetimes, start with
+[`GOEXPERIMENT=hybridgc`](nogc-audit.md#hybrid-gc-on-linuxamd64) on Linux/amd64.
+It turns on compiler-proven reuse and keeps the ordinary Go collector,
+stack maps and write barriers for the general heap. The three target profiles
+are mutually exclusive. Leave the experiment unset during bootstrap.
+
 The first target is a packet handler that reuses local byte buffers without
 changing Go syntax. The package flags below retain the normal Go runtime.
 The separate [standalone target and binary audit](nogc-audit.md) use
@@ -8,7 +14,7 @@ The separate [standalone target and binary audit](nogc-audit.md) use
 The [processheap experiment](processheap.md) can rebuild cmd/compile
 and run the ordinary net/http server on Linux/amd64. It keeps heap
 allocations until process exit. Use it only for short-lived work with a
-known memory budget. The two experiments are mutually exclusive.
+known memory budget.
 
 ## Build and try it
 

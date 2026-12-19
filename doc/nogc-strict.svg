@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="388" viewBox="0 0 1080 388" role="img" aria-labelledby="title description">
+<title id="title">Standalone executable size on Linux/amd64</title><desc id="description">Three stripped examples, comparing stock Go with the bounded nogc toolchain. Each pair produced identical output.</desc>
+<rect width="1080" height="388" fill="#ffffff" rx="14"/>
+<g font-family="DejaVu Sans,sans-serif">
+<text x="34" y="44" text-anchor="start" font-size="25" fill="#102d49" font-weight="700">Standalone executable size on Linux/amd64</text>
+<text x="34" y="74" text-anchor="start" font-size="15" fill="#496077" font-weight="400">Stripped release files   /   Same source and flags   /   Matched output</text>
+<rect x="700" y="63" width="19.00" height="10" rx="3" fill="#496077"/>
+<text x="727" y="74" text-anchor="start" font-size="14" fill="#496077" font-weight="700">Go 1.27.5</text>
+<rect x="867" y="63" width="19.00" height="10" rx="3" fill="#007960"/>
+<text x="894" y="74" text-anchor="start" font-size="14" fill="#007960" font-weight="700">nogc</text>
+<path d="M34 97 L1045 97" stroke="#dce6ee" stroke-width="1"/>
+<text x="34" y="151" text-anchor="start" font-size="16" fill="#102d49" font-weight="700">Packet checksum</text>
+<rect x="218" y="125" width="665.35" height="15" rx="3" fill="#496077"/>
+<text x="894.3478125" y="138" text-anchor="start" font-size="14" fill="#496077" font-weight="700">1,188.12 KiB</text>
+<rect x="218" y="150" width="15.75" height="15" rx="3" fill="#007960"/>
+<text x="244.7478125" y="163" text-anchor="start" font-size="14" fill="#007960" font-weight="700">28.12 KiB</text>
+<text x="34" y="227" text-anchor="start" font-size="16" fill="#102d49" font-weight="700">Library calls</text>
+<rect x="218" y="201" width="672.07" height="15" rx="3" fill="#496077"/>
+<text x="901.0678125000001" y="214" text-anchor="start" font-size="14" fill="#496077" font-weight="700">1,200.12 KiB</text>
+<rect x="218" y="226" width="15.75" height="15" rx="3" fill="#007960"/>
+<text x="244.7478125" y="239" text-anchor="start" font-size="14" fill="#007960" font-weight="700">28.12 KiB</text>
+<text x="34" y="303" text-anchor="start" font-size="16" fill="#102d49" font-weight="700">Maps and text</text>
+<rect x="218" y="277" width="681.03" height="15" rx="3" fill="#496077"/>
+<text x="910.0278125000001" y="290" text-anchor="start" font-size="14" fill="#496077" font-weight="700">1,216.12 KiB</text>
+<rect x="218" y="302" width="29.19" height="15" rx="3" fill="#007960"/>
+<text x="258.1878125" y="315" text-anchor="start" font-size="14" fill="#007960" font-weight="700">52.12 KiB</text>
+<path d="M34 344 L1045 344" stroke="#dce6ee" stroke-width="1"/>
+<text x="34" y="371" text-anchor="start" font-size="14" fill="#496077" font-weight="400">Files on disk. These probes use a restricted runtime and do not measure server RSS.</text>
+</g>
+</svg>

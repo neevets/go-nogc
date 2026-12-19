@@ -1,4 +1,231 @@
-# Standalone packet audit on Linux/amd64
+# Memory profile audits
+
+The three profiles have different runtime contracts. This report covers
+[hybridgc](#hybrid-gc-on-linuxamd64), the [standalone target](#standalone-packet-audit-on-linuxamd64)
+and the [earlier third-party and processheap measurements](#third-party-load-audit).
+
+## Hybrid GC on Linux/amd64
+
+`GOEXPERIMENT=hybridgc` keeps Go's scheduler, collector, stack maps and
+write barriers. It adds opportunistic local and HTTP/1 reuse with no syntax
+changes. It is mutually exclusive with `processheap` and `nogc`. The build
+driver rejects a manual `goexperiment.hybridgc` tag. The compiler's full
+version separates hybrid build artifacts in the cache.
+
+### Memory and ownership
+
+* The compiler defaults to `nogcstack` and `nogcregion=2` for eligible
+  application code. Only proven pointer-free byte storage and snapshots
+  can use raw regions. The serving goroutine can borrow a lazy 64 KiB
+  slab. A loan has its own cleanup token. Oversized requests use the
+  function-scoped allocator. Child goroutines do not inherit the loan.
+  Unproven objects stay on the ordinary GC heap.
+* `httpownership=1` runs the existing handler analysis automatically.
+  The runtime checks the actual handler entry and separately checks
+  whether text can be reused. An unknown handler keeps a normal request
+  and can retain the parsed data. A published string detaches its backing
+  storage. TCP reuse, access log formatting and bounded body decoding
+  keep their existing independent checks. See the [ownership rules](#http1-request-ownership)
+  and [bounded POST limits](#bounded-post-and-json-decoding).
+* A proven call to the supported JSON encoder or decoder borrows one
+  typed scratch record from its HTTP/1 connection. The serving goroutine
+  removes the record before I/O, so a reentrant writer cannot overwrite
+  the in-flight value. The record stores the encoder, two decoder states,
+  options and an addressable value. All pointers remain visible to the
+  marker. The value is zeroed and reader references are detached before
+  reuse. Oversized buffers above 64 KiB are dropped and errors discard the
+  record. Decoded text uses a separate 4 KiB buffer cleared at request end.
+  A dynamic handler cannot borrow that cache. Discarding an unproven
+  request leaves the idle JSON state available to the next private route.
+* This removes shared pool lookups for those scratch records without
+  pinning a goroutine to a P. Go's standard `sync.Pool` already has a
+  P-local fast path. Other pool and synchronization costs remain. The
+  measurements below cover the combined profile and do not isolate the
+  speed of the JSON change.
+
+### Mixed HTTP results
+
+Each [server](../misc/nogc/api/main.go) ran in one process per trial on
+Linux/amd64. The [load driver](../misc/nogc/load/main.go) used 16 local
+HTTP/1.1 clients. Each connection interleaved three authorized GETs,
+three POSTs limited to 4 KiB and two dynamic GETs per eight requests.
+The dynamic route captures the request in a closure, grows a slice and
+encodes a `map[string]any` through an interface. The compiler certified
+the GET, POST and their wrappers and left the dynamic handler unproven.
+
+![RSS, GC activity and allocation volume for mixed traffic](nogc-hybrid.svg)
+
+| Traffic | Server | Requests/s | p50 µs | p99 µs | p99.9 µs | NumGC | Final RSS MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100k mixed | Go 1.27.5 | 128,011 | 88.792 | 695.041 | 2,324.701 | 113 | 13.78 |
+| 100k mixed | hybridgc | 133,035 | 99.574 | 424.337 | 1,002.055 | 38 | 13.80 |
+| 1M mixed | Go 1.27.5 | 147,819 | 84.747 | 466.566 | 1,416.251 | 1,154 | 14.04 |
+| 1M mixed | hybridgc | 156,446 | 85.497 | 392.585 | 1,326.679 | 402 | 14.03 |
+| 1M mixed | Change | +5.84% | +0.88% | −15.86% | −6.32% | −65.16% | −0.06% |
+| 1M dynamic only | Go 1.27.5 | 153,703 | 81.212 | 503.932 | 1,491.633 | 1,225 | 14.16 |
+| 1M dynamic only | hybridgc | 160,291 | 80.349 | 440.251 | 1,081.362 | 1,153 | 13.86 |
+| 1M mixed, 100k connections | Go 1.27.5 | 113,783 | 100.681 | 744.340 | 2,165.163 | 1,317 | 14.26 |
+| 1M mixed, 100k connections | hybridgc | 132,294 | 89.268 | 649.855 | 2,218.877 | 791 | 14.07 |
+| 10M mixed | Go 1.27.5 | 159,836 | 80.991 | 427.667 | 1,283.824 | 11,765 | 14.37 |
+| 10M mixed | hybridgc | 150,897 | 88.387 | 404.324 | 1,762.378 | 4,111 | 14.48 |
+| 10M mixed | Change | −5.59% | +9.13% | −5.46% | +37.28% | −65.06% | +0.76% |
+
+The first two pairs are per-column medians of three trials with alternating
+build order. The other pairs are single runs. Release builds used
+`-trimpath -ldflags="-s -w"`, `CGO_ENABLED=0`, `GOMAXPROCS=8`, `GOGC=100`
+and `GOMEMLIMIT=off`. The host reported an AMD EPYC 9V45. The binaries
+were 6,680,736 and 6,738,080 bytes respectively. Each timed request
+includes the exchange and any reconnect. Client and server shared the
+machine. The ranges for one million mixed requests overlapped at
+137,944–154,188 requests/s for Go and 150,947–165,126 for hybridgc.
+The 100k p50 increased 12.14% and the 100k-connection p99.9 increased
+2.48%. Treat throughput differences as local observations.
+
+### Allocation traffic and retained memory
+
+| Median at 1M mixed | Go 1.27.5 | hybridgc | Change |
+| --- | ---: | ---: | ---: |
+| Heap allocations | 33,658,559 | 10,021,077 | −70.23% |
+| Total allocated bytes | 2,835,568,344 | 1,037,506,128 | −63.41% |
+| HeapAlloc at stop, bytes | 1,526,384 | 2,855,056 | +87.05% |
+| HeapAlloc after two collections, bytes | 526,904 | 572,696 | +8.69% |
+| Heap objects after two collections | 1,505 | 1,531 | +1.73% |
+
+The server samples `runtime.MemStats` before listening and again after the
+clients close. The table uses deltas for NumGC, Mallocs and TotalAlloc.
+HeapAlloc at stop includes uncollected garbage. Two forced collections
+after the timed work and the last RSS sample age both generations of
+`sync.Pool` before reading retained memory. The server is still running
+at that point. The hybrid build retained 45,792 more bytes at 1M.
+Fewer heap allocations do not establish an 80–90% arena hit rate.
+
+RSS comes from the server's `/proc/PID/smaps_rollup` before traffic and
+after each tenth of the run. The median hybrid curve after 100k requests
+stayed between 13.71 and 14.06 MiB through 1M. On dynamic-only traffic,
+RSS was 13.80–14.07 MiB after warm-up and GC cycles fell just 5.88%.
+In the separate 10M mixed run, the hybrid process stayed between 13.92
+and 14.51 MiB from the first million through the tenth. It retained
+597,968 bytes after the two collections compared with 557,648 for Go.
+Neither curve shows sustained growth at these sampling points. Finite
+runs with a fixed set of inputs cannot rule out leaks or predict memory
+use with unbounded cardinality. The longer run also reversed the
+throughput and p99.9 gains, despite a similar drop in NumGC.
+
+All 32,600,000 responses across the 20 CSV rows matched byte for byte.
+The driver checked each complete response against a dictionary from a
+separate live Go 1.27.5 process for the same case, including Date, header
+order and framing. It also checked the reference status, content type
+and expected body. No collection was forced during these loads.
+
+The [raw results](nogc-hybrid.csv) include two diagnostic million-request
+runs. With `-gcflags='-d=httpownership=0'` for the application, the server
+allocated 2,727,438,448 bytes and took 1,111 GC cycles. With proof reporting
+and `-tags=processheapstats`, it counted 1,000,000 snapshots and zero
+raw region loans or spills. Typed request and JSON reuse account for the
+main change in this workload. The raw byte path has its own stress test.
+
+### Regression checks
+
+| hybridgc net/http selection | Upstream passed | Fork passed | Skipped | Failed |
+| --- | ---: | ---: | ---: | ---: |
+| Short | 624 | 1 | 8 | 0 |
+| Full | 629 | 1 | 3 | 0 |
+| Full, race detector and httpownershiptest | 629 | 23 | 3 | 0 |
+
+Counts use top-level tests from `go test -json -count=1`. The previous
+624-test denominator was the active short suite. The full runs skipped
+`TestHeaderWriteSubsetAllocs`, `TestLinuxSendfile` and
+`TestTransportPoolConnHTTP2StrictMaxConcurrentRequests`.
+The three [processheap failures](#go-regression-checks) now pass in all
+three selections. They are `TestTransportGCRequest`,
+`TestTransportPersistConnLeakNeverIdle` and
+`TestTransportPersistConnContextLeakMaxConnsPerHost`.
+
+The [regression script](../src/cmd/compile/internal/test/testdata/nogc/hybridgc.sh)
+also checked JSON compatibility and reentrant writes, request retention,
+the runtime layout and live symbols for barriers, marking and sweeping.
+An instrumented server returned 100,000 exact mixed replies over 10,000
+connections with no race report. Automatic raw regions are disabled under
+race, ASan and MSan instrumentation. Separate release stress with
+`GOGC=10` and `GODEBUG=gccheckmark=1,clobberfree=1,invalidptr=1` exercised
+20,000 loans, 10,000 spills and retained values over 10,000 requests.
+There were 283 GC cycles at the last request snapshot. The final retention
+check passed. The existing `httpownership.sh` and strict no-GC audit passed.
+
+A second-stage build using hybrid versions of `go`, `asm`, `compile`,
+`link` and `preprofile` rebuilt all 230 compiler dependencies including
+`cmd/compile` and excluding `unsafe`. Both trimmed compilers were byte
+identical. The whole tool set must agree on the experiment for the
+`-goversion` check.
+
+A separate [unmodified http-echo checkout](https://github.com/hashicorp/http-echo/tree/767bbd9c3d1905acb04891d5c5e208de17b34a71)
+returned 100,000 exact responses on alternating paths, wrote 50,000
+verified access records and ended at 7,688 KiB RSS. Its output contained
+no GC trace lines. This uninstrumented third-party program did not
+report NumGC. These checks do not cover Fiber, disgo, database clients
+or Sentry.
+
+### Reproduce hybridgc
+
+Start from the [normal bootstrap](nogc.md#build-and-try-it). Set
+`STOCK_GO` to the absolute path of a separate official Go 1.27.5 binary.
+The race checks require a C compiler. Run from the repository root.
+
+```sh
+set -eu
+export GOEXPERIMENT= GOTOOLCHAIN=local GOFLAGS= CGO_ENABLED=0 GOMAXPROCS=8
+unset GOROOT
+dir=src/cmd/compile/internal/test/testdata/nogc
+sh "$dir/hybridgc.sh"
+sh "$dir/httpownership.sh"
+sh "$dir/audit.sh" --require-no-gc
+
+out=$(mktemp -d)
+api=misc/nogc/api/main.go
+"$STOCK_GO" version
+"$STOCK_GO" build -trimpath -ldflags="-s -w" -o "$out/stock" "$api"
+./bin/go build -o "$out/load" misc/nogc/load/main.go
+GOEXPERIMENT=hybridgc ./bin/go build -trimpath -ldflags="-s -w" -o "$out/hybrid" "$api"
+run_load() {
+    "$out/load" -reference "$out/stock" -server "$out/$1" -api "$2" -n "$3" -reconnect "${4:-0}"
+}
+for trial in 1 2 3; do
+    order="stock hybrid"
+    if [ "$trial" = 2 ]; then order="hybrid stock"; fi
+    for n in 100000 1000000; do
+        for b in $order; do run_load "$b" hybrid "$n"; done
+    done
+done
+for b in hybrid stock; do
+    run_load "$b" dynamic 1000000
+    run_load "$b" hybrid 1000000 10
+done
+GOEXPERIMENT=hybridgc ./bin/go build -trimpath -tags=processheapstats \
+    -gcflags='-d=httpownership=2' -o "$out/stats" "$api"
+GOEXPERIMENT=hybridgc ./bin/go build -trimpath -ldflags="-s -w" \
+    -gcflags='-d=httpownership=0' -o "$out/noproof" "$api"
+run_load stats hybrid 1000000
+run_load noproof hybrid 1000000
+for b in hybrid stock; do run_load "$b" hybrid 10000000; done
+```
+
+### Standalone size comparison
+
+The [packet](../src/cmd/compile/internal/test/testdata/nogc/packet/main.go),
+[library](../src/cmd/compile/internal/test/testdata/nogc/stdpacket/main.go)
+and [maps and text](../src/cmd/compile/internal/test/testdata/nogc/standalone/text.go)
+probes in the README used the same two toolchains with
+`-trimpath -ldflags="-s -w -buildid="` and `CGO_ENABLED=0`.
+The fork used `GOEXPERIMENT=nogc` here. Output matched byte for byte
+in each pair.
+
+| Executable size in bytes | Go 1.27.5 | nogc |
+| --- | ---: | ---: |
+| Packet | 1,216,636 | 28,796 |
+| Library | 1,228,924 | 28,796 |
+| Maps and text | 1,245,308 | 53,372 |
+
+## Standalone packet audit on Linux/amd64
 
 `GOEXPERIMENT=nogc` builds the [packet probe](../src/cmd/compile/internal/test/testdata/nogc/packet/main.go)
 as a static executable with one thread, a fixed 1 MiB stack and no Go
