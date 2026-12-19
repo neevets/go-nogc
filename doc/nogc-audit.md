@@ -739,7 +739,7 @@ The runtime checks the actual function entry and its compiler flag.
 The object writer separates certified and uncertified copies of inlined
 closures even when their machine code is identical. Their captured
 handlers may differ. The processheap tool version includes
-`httpownership=2` for cache separation on this release branch. The
+`httpownership=3` for cache separation on this release branch. The
 ordinary release tool ID is unchanged.
 
 The [HTTP/1 server](../src/net/http/requestslots_linux_amd64.go) uses
@@ -774,7 +774,8 @@ existing path.
 The [second proof](../src/cmd/compile/internal/escape/httplog.go)
 checks each use of the string fields separately from ownership of the
 request and maps. All resolved callees must qualify. A string field or
-accessor result can be consumed directly by a supported print. Storing
+accessor result can be consumed directly by a supported print or by
+[these additional uses](#dynamic-routes-and-json). Storing
 it in a global, passing it to unknown code, taking an untracked local
 alias or using a format outside the subset prevents input reuse. Some
 inlined accessors also lose this proof. The object writer distinguishes
@@ -968,6 +969,197 @@ A flat-looking curve on two fixed routes does not make processheap
 safe for indefinitely running services. Connection churn, retained
 strings, other handlers, larger inputs and fallback paths can still
 grow the process-lifetime heap.
+
+### Dynamic routes and JSON
+
+**The result depends on the handler.** With the same public fixture
+token, router and local clients, the updated server ended 100,000 mixed
+GETs at 7.61 MiB and 100,000 POSTs at 303.22 MiB. Only the GETs used
+the private request path. The POST workload still accumulates memory
+on the process-lifetime heap. These results concern processheap on
+Linux/amd64. The strict nogc executable has a different runtime.
+
+![Dynamic JSON route comparison](nogc-api.svg)
+
+#### Ownership boundary
+
+- The [compiler](../src/cmd/compile/internal/escape/httpjson.go) recognizes
+  direct string equality, inequality and length, including PathValue,
+  Header.Get and UserAgent results. An inlined accessor must have the
+  expected compiler-recorded callee, formal binding and inline mark.
+  Saving a capture in a channel still prevents reuse of its input bytes.
+- The [router](../src/net/http/routing_tree.go) can refill a previous
+  wildcard slice. Only a successfully finished private slot keeps a
+  capacity of at most four. Reset clears the entire capacity because a
+  failed branch can write past the length of the successful match.
+  Larger slices are dropped. A trailing-slash probe uses separate storage.
+  Normal ServeMux calls start with nil scratch space.
+- With JSONv2 enabled, the only new writer pattern is
+  `json.NewEncoder(w).Encode(T{...})` on the handler's own writer.
+  T must be a nonempty struct up to 256 bytes with no methods or
+  embedded fields and only exported builtin string, bool and int fields.
+  Saved encoders, pointers, maps, interfaces, named scalars, custom
+  marshalers and opaque forwarding remain outside this rule. The
+  compiler records transformations first and applies them after proving
+  the handlers. The tool version now separates these builds from
+  `httpownership=2`.
+- The [JSON helper](../src/encoding/json/httpencode_linux_amd64.go)
+  copies the transient argument into addressable typed storage before
+  calling the ordinary encoder. A sync.Pool per compiled literal type
+  holds cleared pointers. Errors and panics bypass the pool return.
+  Nested writes cannot reuse the active value. This pool is separate
+  from the HTTP slot. A direct out-of-line constructor is folded into a
+  helper when it has no attached statements. For unindented JSON,
+  processheap also keeps buffer capacity gained when the final newline
+  forces an append. The indented path keeps its own buffer.
+- An intermediate 100,000-request mixed GET profile attributed 75.40%
+  of sampled allocation bytes to NewEncoder and 19.64% to Encode.
+  The latter was the newline append on an exact buffer boundary.
+  Profiles used a separate binary with a temporary shutdown overlay
+  and a memory profile rate of 1,024 bytes. They are excluded from timings.
+
+#### Release comparisons
+
+The [local service](../misc/nogc/api/main.go) routes eight changing IDs
+through a HandlerFunc wrapper. Its public token only exercises control
+flow. It is unsuitable for authenticating users. Allowed requests send
+a fixed test token. Denied requests omit it or send a different value.
+Mixed traffic alternates the two outcomes equally. Tags include HTML
+characters. POST decodes a bounded body through MaxBytesReader.
+
+The [driver](../misc/nogc/load/main.go) checks the expected status,
+content type and JSON body independently on the reference. It compares
+the entire measured response, including header order, CRLF and Date,
+with observed stock replies for the same input. It samples server RSS
+from smaps_rollup before traffic and after each tenth of the run.
+The reference is a separate process. All clients, the reference and the
+server share a host. GOMAXPROCS was 8, with 16 clients, CGO disabled,
+GOGC=100, GOMEMLIMIT=off and gctrace enabled. Each trial starts a fresh
+server and keeps it running through all ten batches.
+
+The [45 trials](nogc-api.csv) include two diagnostic runs. All 11,700,000
+measured replies matched. The first table shows per-column medians of
+three release trials of 100,000 requests each. Build order rotated across
+trials. Previous refers to the fork at `5f8690a`. Updated uses
+`1fd7023`. Both ran the identical fixture source.
+
+| Workload | Build | req/s | p50 µs | p99 µs | p99.9 µs | Final RSS MiB | GC traces |
+|---|---|---:|---:|---:|---:|---:|---:|
+| GET 200 | Go 1.27.5 | 142,088 | 82.563 | 739.769 | 2,911.116 | 13.76 | 88 |
+| GET 200 | Previous | 157,719 | 86.204 | 314.840 | 814.134 | 233.52 | 0 |
+| GET 200 | Updated | 146,866 | 89.498 | 319.482 | 1,018.028 | 7.73 | 0 |
+| GET 401 | Go 1.27.5 | 158,091 | 80.540 | 446.136 | 1,373.979 | 13.87 | 86 |
+| GET 401 | Previous | 159,803 | 84.903 | 325.270 | 852.767 | 234.99 | 0 |
+| GET 401 | Updated | 157,297 | 89.194 | 288.100 | 1,981.725 | 7.80 | 0 |
+| GET mixed | Go 1.27.5 | 142,993 | 81.902 | 444.388 | 1,095.590 | 13.64 | 89 |
+| GET mixed | Previous | 147,859 | 85.698 | 330.834 | 900.723 | 235.21 | 0 |
+| GET mixed | Updated | 153,780 | 92.277 | 300.698 | 1,118.432 | 7.61 | 0 |
+| POST 200 | Go 1.27.5 | 143,513 | 87.351 | 532.554 | 2,114.339 | 13.87 | 118 |
+| POST 200 | Previous | 152,074 | 87.045 | 330.464 | 873.468 | 304.74 | 0 |
+| POST 200 | Updated | 153,299 | 87.130 | 352.546 | 1,033.696 | 303.22 | 0 |
+
+Mixed GET reduced final RSS by 96.77% versus the previous fork.
+Throughput rose 4.00% on mixed GET and fell 6.88% on allowed-only GET.
+Mixed p99.9 rose 24.17% versus the previous fork. Denied-only p99.9
+ranged from 690 to 2,050 µs on the updated build. Three local trials
+cannot establish a general speedup or a stable tail latency.
+
+Each row below represents one million requests. The first row shows
+medians of three trials. The other rows are single trials. Rotation
+opens a new connection after each ten requests per client.
+
+| Workload | Build | req/s | p50 µs | p99 µs | p99.9 µs | Final RSS MiB | GC traces |
+|---|---|---:|---:|---:|---:|---:|---:|
+| GET mixed, 16 connections | Updated | 159,079 | 90.100 | 290.848 | 1,052.159 | 7.62 | 0 |
+| GET mixed, 100,000 connections | Updated | 139,408 | 89.263 | 656.539 | 1,812.533 | 9.93 | 0 |
+| http-echo, file log | Go 1.27.5 | 153,824 | 85.111 | 419.707 | 1,123.986 | 12.98 | 859 |
+| http-echo, file log | Previous | 152,095 | 94.186 | 302.441 | 914.323 | 7.27 | 0 |
+| http-echo, file log | Updated | 152,426 | 93.949 | 298.705 | 877.043 | 7.23 | 0 |
+
+Median RSS on the updated keep-alive run measured 7,768 KiB at 10%,
+7,784 at 50% and 7,804 at 100%. Each of the last five samples was
+7,804 KiB by column median. The individual final values were 7,784,
+7,840 and 7,804 KiB. Sampling cannot exclude transient peaks or prove
+a permanent bound. During the rotating trial RSS grew 24 KiB from
+halfway to completion.
+
+A separate processheapstats run recorded 1,000,000 private dispatches,
+999,984 reuses, 999,984 input-buffer uses, zero dispatch fallbacks and
+NumGC zero. Mallocs rose from 1,447 to 1,450 in the last half and
+HeapAlloc from 632,264 to 632,952 bytes. The POST control reported
+3,013,899 cumulative allocations and 293,839,576 heap bytes after
+100,000 requests. Its separate allocation profile attributed 38.20%
+to requestSlots.take, 12.48% to MIMEHeader.Set, 11.92% to
+readMIMEHeaderInto and 11.02% to jsontext.NewDecoder, all flat shares.
+
+For http-echo, all three binaries came from unmodified revision
+`767bbd9c3d1905acb04891d5c5e208de17b34a71`. The clients alternate
+`/` and `/health`. Only the root route logs. The driver created a new
+file per server and verified all 500,000 records in each file after
+shutdown. It checks the count, fixed fields, timestamp and duration
+syntax. Ports, times and durations naturally differ across processes.
+The new build was 0.91% slower than stock in this single trial.
+
+#### Verification and reproduction
+
+A clean make.bash bootstrap with Go 1.26.12 passed. The strict
+`audit.sh --require-no-gc` run passed, including negative import tests.
+The processheap self-build compiled 230 packages and produced a
+byte-identical second compiler. The unstripped JSON executable contained
+both HTTP encoding helpers and runtime.initProcessHeap. The same nm
+exclusion list used by processheap.sh found no collector entry points.
+
+The 19 private HTTP tests passed five times each in processheap and in
+the ordinary race build. The [new cases](../src/net/http/requestjson_linux_amd64_test.go)
+exercise type rejection, a capture sent to a channel across 128 more
+requests, escaped slashes, oversized headers, wildcard backtracking and
+overflow. They also passed with inlining disabled and with checkptr=2.
+The [encoder test](../src/encoding/json/httpencode_linux_amd64_test.go)
+covers nested writes, invalid UTF-8, tags and writer errors. The short
+encoding/json suite passed under processheap and race. A separate race
+server matched 100,000 mixed replies over 10,000 connections. The
+ordinary race runtime ran 49 collections in that check. The legacy
+nojsonv2 control fell back and matched 1,600 replies.
+
+The short net/http race suite passed 643 active tests, including the 19
+private cases. The regular build passed all 624 active upstream cases.
+Processheap passed 621 of 624 upstream cases and the extra arena test.
+TestTransportPersistConnContextLeakMaxConnsPerHost and
+TestTransportPersistConnLeakNeverIdle still failed. TestTransportGCRequest
+timed out separately at eight seconds. The existing collection-dependent
+tests are unchanged. The reset microbenchmark from the CPU section
+measured 44.49 ns/op median and zero allocations in seven new samples.
+
+Use the same STOCK and ECHO roots as in [Repeat the workload](#repeat-the-workload).
+Build the previous server with the updated fixture file and a separate
+GOROOT at `5f8690a` to reproduce the previous column.
+
+```sh
+set -eu
+export CGO_ENABLED=0 GOMAXPROCS=8 GOTOOLCHAIN=local GOEXPERIMENT= GOFLAGS=
+root=$PWD
+out=$(mktemp -d)
+export GOCACHE="$out/cache"
+src=misc/nogc/api/main.go
+bin/go build -o "$out/load" misc/nogc/load/main.go
+GOCACHE="$out/stock-cache" "$STOCK/bin/go" build -trimpath -ldflags="-s -w" -o "$out/ref" "$src"
+GOEXPERIMENT=processheap bin/go build -trimpath -ldflags="-s -w" -o "$out/api" "$src"
+GOEXPERIMENT=processheap bin/go build -trimpath -tags=processheapstats -gcflags=-d=httpownership=1 -o "$out/stats" "$src"
+for mode in allowed denied mixed post; do
+    "$out/load" -reference "$out/ref" -server "$out/api" -api "$mode" -n 100000
+done
+for binary in api stats; do
+    "$out/load" -reference "$out/ref" -server "$out/$binary" -api mixed -n 1000000
+done
+"$out/load" -reference "$out/ref" -server "$out/api" -api mixed -n 1000000 -reconnect 10
+(
+    cd "$ECHO"
+    GOCACHE="$out/stock-cache" "$STOCK/bin/go" build -mod=readonly -trimpath -ldflags="-s -w" -o "$out/echo-ref" .
+    GOEXPERIMENT=processheap "$root/bin/go" build -mod=readonly -trimpath -ldflags="-s -w" -o "$out/echo" .
+)
+"$out/load" -reference "$out/echo-ref" -server "$out/echo" -alternate -n 1000000 -accesslog "$out/access.log"
+sh src/cmd/compile/internal/test/testdata/nogc/httpownership.sh
+```
 
 ### TCP storage reuse
 

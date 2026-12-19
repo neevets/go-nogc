@@ -347,6 +347,28 @@ client transports remain outside the audited subset.
 
 ## HTTP request storage and third-party workloads
 
+### Dynamic routes and JSON
+
+For 100,000 mixed GETs on a local [JSON service](../misc/nogc/api/main.go),
+median final RSS fell from **235.21 to 7.61 MiB**. Three uninterrupted
+runs of one million mixed GETs each matched every wire response from
+stock Go. Median final RSS was 7.62 MiB with zero collection traces.
+The unmodified http-echo server also matched one million replies while
+writing 500,000 checked access records to disk.
+
+**POST still grows with traffic.** Decoding a request body remains
+outside the proof and reached 303.22 MiB after 100,000 requests.
+The updated mixed GET workload improved median throughput but regressed
+at p99.9 relative to the previous fork. These are Linux/amd64 processheap
+measurements. The strict nogc runtime still excludes general net/http.
+
+![Server memory for dynamic GET and POST routes](nogc-api.svg)
+
+See the [ownership rules and measurements](nogc-audit.md#dynamic-routes-and-json)
+and [raw trials](nogc-api.csv).
+
+### TCP storage reuse
+
 **TCP storage reuse reduced median final RSS from 81.41 to 9.48 MiB**
 for one million requests over 100,000 IPv4 connections. Stock Go used
 13.20 MiB. A separate run matched all three million responses over
@@ -463,7 +485,7 @@ moves byte buffers from one producer to one to four cooperative workers
 running the same consumer on a single thread.
 The [worker echo server](nogc-audit.md#cooperative-network-io-on-linuxamd64)
 now parks individual handlers on epoll and closes their connections on
-return. In processheap, vary headers and handler eligibility under
-sustained load. Measure how often connection context creation and
-retained input strings prevent reuse. Compare TLS and plaintext
-separately before considering further changes.
+return. In processheap, measure request body lifetimes separately from
+JSON output. Start with bounded POST bodies and test early returns,
+disconnects, malformed data and retained readers before allowing reuse.
+Compare TLS and plaintext separately.
