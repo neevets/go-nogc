@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="402" viewBox="0 0 960 402" role="img" aria-labelledby="title desc">
+<title id="title">Resident memory of hashicorp/http-echo under HTTP/1.1 load</title>
+<desc id="desc">The median final RSS after 100,000 requests is 13 MiB for stock Go, 248 MiB for processheap and 205 MiB with the arena. The arena process reaches 1,978 MiB after one million requests.</desc>
+<rect width="960" height="402" rx="8" fill="#f7f9fc"/>
+<g fill="#152943" font-family="system-ui, sans-serif">
+<text x="34" y="34" font-weight="700" font-size="21">http-echo server RSS in MiB</text>
+<text x="34" y="61" font-size="14">16 persistent HTTP/1.1 connections on loopback</text>
+<g font-size="12">
+<path d="M 78 304.00 h 330" stroke="#cfdae7"/><text x="68" y="308.00" text-anchor="end">0</text>
+<path d="M 78 262.65 h 330" stroke="#cfdae7"/><text x="68" y="266.65" text-anchor="end">50</text>
+<path d="M 78 221.31 h 330" stroke="#cfdae7"/><text x="68" y="225.31" text-anchor="end">100</text>
+<path d="M 78 179.96 h 330" stroke="#cfdae7"/><text x="68" y="183.96" text-anchor="end">150</text>
+<path d="M 78 138.62 h 330" stroke="#cfdae7"/><text x="68" y="142.62" text-anchor="end">200</text>
+<path d="M 78 97.27 h 330" stroke="#cfdae7"/><text x="68" y="101.27" text-anchor="end">250</text>
+<text x="78" y="327" text-anchor="middle">0</text>
+<text x="144" y="327" text-anchor="middle">20k</text>
+<text x="210" y="327" text-anchor="middle">40k</text>
+<text x="276" y="327" text-anchor="middle">60k</text>
+<text x="342" y="327" text-anchor="middle">80k</text>
+<text x="408" y="327" text-anchor="middle">100k</text>
+<path d="M 552 304.00 h 330" stroke="#cfdae7"/><text x="542" y="308.00" text-anchor="end">0</text>
+<path d="M 552 251.56 h 330" stroke="#cfdae7"/><text x="542" y="255.56" text-anchor="end">500</text>
+<path d="M 552 199.12 h 330" stroke="#cfdae7"/><text x="542" y="203.12" text-anchor="end">1,000</text>
+<path d="M 552 146.68 h 330" stroke="#cfdae7"/><text x="542" y="150.68" text-anchor="end">1,500</text>
+<path d="M 552 94.24 h 330" stroke="#cfdae7"/><text x="542" y="98.24" text-anchor="end">2,000</text>
+<text x="552" y="327" text-anchor="middle">0</text>
+<text x="618" y="327" text-anchor="middle">200k</text>
+<text x="684" y="327" text-anchor="middle">400k</text>
+<text x="750" y="327" text-anchor="middle">600k</text>
+<text x="816" y="327" text-anchor="middle">800k</text>
+<text x="882" y="327" text-anchor="middle">1M</text>
+<polyline points="78.0,298.33 111.0,277.51 144.0,257.60 177.0,237.68 210.0,217.80 243.0,197.87 276.0,177.94 309.0,158.09 342.0,138.23 375.0,118.38 408.0,98.52" fill="none" stroke="#b34726" stroke-width="3" stroke-linejoin="round"/>
+<circle cx="78" cy="298.33" r="3" fill="#b34726"/>
+<circle cx="111" cy="277.51" r="3" fill="#b34726"/>
+<circle cx="144" cy="257.60" r="3" fill="#b34726"/>
+<circle cx="177" cy="237.68" r="3" fill="#b34726"/>
+<circle cx="210" cy="217.80" r="3" fill="#b34726"/>
+<circle cx="243" cy="197.87" r="3" fill="#b34726"/>
+<circle cx="276" cy="177.94" r="3" fill="#b34726"/>
+<circle cx="309" cy="158.09" r="3" fill="#b34726"/>
+<circle cx="342" cy="138.23" r="3" fill="#b34726"/>
+<circle cx="375" cy="118.38" r="3" fill="#b34726"/>
+<circle cx="408" cy="98.52" r="3" fill="#b34726"/>
+<polyline points="78.0,299.02 111.0,281.49 144.0,265.12 177.0,248.77 210.0,232.45 243.0,216.13 276.0,199.80 309.0,183.50 342.0,167.22 375.0,150.90 408.0,134.60" fill="none" stroke="#3e50bb" stroke-width="3" stroke-linejoin="round"/>
+<circle cx="78" cy="299.02" r="3" fill="#3e50bb"/>
+<circle cx="111" cy="281.49" r="3" fill="#3e50bb"/>
+<circle cx="144" cy="265.12" r="3" fill="#3e50bb"/>
+<circle cx="177" cy="248.77" r="3" fill="#3e50bb"/>
+<circle cx="210" cy="232.45" r="3" fill="#3e50bb"/>
+<circle cx="243" cy="216.13" r="3" fill="#3e50bb"/>
+<circle cx="276" cy="199.80" r="3" fill="#3e50bb"/>
+<circle cx="309" cy="183.50" r="3" fill="#3e50bb"/>
+<circle cx="342" cy="167.22" r="3" fill="#3e50bb"/>
+<circle cx="375" cy="150.90" r="3" fill="#3e50bb"/>
+<circle cx="408" cy="134.60" r="3" fill="#3e50bb"/>
+<polyline points="78.0,298.84 111.0,293.59 144.0,293.11 177.0,293.15 210.0,293.12 243.0,293.01 276.0,293.29 309.0,293.02 342.0,293.24 375.0,293.19 408.0,293.08" fill="none" stroke="#007a64" stroke-width="3" stroke-linejoin="round"/>
+<circle cx="78" cy="298.84" r="3" fill="#007a64"/>
+<circle cx="111" cy="293.59" r="3" fill="#007a64"/>
+<circle cx="144" cy="293.11" r="3" fill="#007a64"/>
+<circle cx="177" cy="293.15" r="3" fill="#007a64"/>
+<circle cx="210" cy="293.12" r="3" fill="#007a64"/>
+<circle cx="243" cy="293.01" r="3" fill="#007a64"/>
+<circle cx="276" cy="293.29" r="3" fill="#007a64"/>
+<circle cx="309" cy="293.02" r="3" fill="#007a64"/>
+<circle cx="342" cy="293.24" r="3" fill="#007a64"/>
+<circle cx="375" cy="293.19" r="3" fill="#007a64"/>
+<circle cx="408" cy="293.08" r="3" fill="#007a64"/>
+<polyline points="552.0,303.37 585.0,282.53 618.0,261.84 651.0,241.16 684.0,220.49 717.0,199.81 750.0,179.15 783.0,158.48 816.0,137.82 849.0,117.16 882.0,96.51" fill="none" stroke="#3e50bb" stroke-width="3" stroke-linejoin="round"/>
+<circle cx="552" cy="303.37" r="3" fill="#3e50bb"/>
+<circle cx="585" cy="282.53" r="3" fill="#3e50bb"/>
+<circle cx="618" cy="261.84" r="3" fill="#3e50bb"/>
+<circle cx="651" cy="241.16" r="3" fill="#3e50bb"/>
+<circle cx="684" cy="220.49" r="3" fill="#3e50bb"/>
+<circle cx="717" cy="199.81" r="3" fill="#3e50bb"/>
+<circle cx="750" cy="179.15" r="3" fill="#3e50bb"/>
+<circle cx="783" cy="158.48" r="3" fill="#3e50bb"/>
+<circle cx="816" cy="137.82" r="3" fill="#3e50bb"/>
+<circle cx="849" cy="117.16" r="3" fill="#3e50bb"/>
+<circle cx="882" cy="96.51" r="3" fill="#3e50bb"/>
+</g>
+<g font-size="13" font-weight="600">
+<text x="419" y="102" fill="#b34726">248</text>
+<text x="419" y="139" fill="#3e50bb">205</text>
+<text x="419" y="297" fill="#007a64">13</text>
+<text x="895" y="102" fill="#3e50bb">1,978</text>
+<text x="78" y="76" fill="#b34726">Base</text><text x="160" y="76" fill="#3e50bb">Arena</text><text x="250" y="76" fill="#007a64">Stock Go</text>
+<text x="552" y="76" fill="#3e50bb">Arena</text>
+</g>
+<text x="78" y="363" font-size="14">100,000 requests · median of three runs</text>
+<text x="552" y="363" font-size="14">1,000,000 requests · one continuous run</text>
+</g></svg>
