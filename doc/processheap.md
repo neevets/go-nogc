@@ -20,7 +20,10 @@ http-echo reached a median final RSS of 7.26 MiB on two fixed routes.
 The [turnover test](nogc-audit.md#http-connection-turnover) used
 100,000 TCP connections for the same request count. Reusing up to 64
 idle request slots per server reduced final RSS from 432.32 to 81.28 MiB.
-Connection churn and unproven lifetimes can still consume unbounded memory.
+The [TCP storage comparison](nogc-audit.md#tcp-reuse-under-load)
+replayed the test with a median of 9.48 MiB after reusing closed
+connection storage. A single unproven handler prevents reuse of that
+connection. Unbounded growth remains possible.
 
 ## Choose a target
 

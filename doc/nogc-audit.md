@@ -969,7 +969,141 @@ safe for indefinitely running services. Connection churn, retained
 strings, other handlers, larger inputs and fallback paths can still
 grow the process-lifetime heap.
 
+### TCP storage reuse
+
+**One unproven request disqualifies the whole connection.** A later
+private request can still return its own request slot. It cannot grant
+permission to recycle the connection. The [connection tests](../src/net/http/connreuse_linux_amd64_test.go)
+switch from a private route to a retaining handler and back, then
+check the saved request, local address, peer string, server context and
+cancellation after 64 other clients.
+
+The [HTTP code](../src/net/http/connreuse_linux_amd64.go) uses the
+following rules on Linux/amd64 in processheap.
+
+- Start only on a native TCP listener with a verified HandlerFunc or a
+  standard ServeMux, the default context chain and no connection hooks.
+  TLS, listener wrappers and unencrypted HTTP/2 stay on ordinary paths.
+- Delay the connection context while the handler cannot observe it.
+  Before a background read, body processing or an unproven dispatch,
+  install the ordinary local address and cancellation chain, propagating
+  any earlier I/O failure. This connection stays outside the cache.
+- A private IPv4 peer string can use 22 private bytes. Losing the
+  string proof permanently prevents TCP reuse, including when a handler
+  saves only RemoteAddr. The request input buffer still has its own
+  independent lifetime.
+- Require a completed private response, cleared request state, no write
+  error, a successful close and removal from the active connection map.
+  Panic during dispatch, hijack, incomplete parsing and server shutdown
+  cannot authorize a handoff. Clear the reader, HTTP connection fields,
+  peer bytes and parent context before returning the owner. The per-server
+  cache holds up to 64 idle TCP owners in addition to the request slots.
+  An accept in progress can hold an owner outside this cache.
+
+The [network path](../src/net/httpaccept_linux_amd64.go) recycles the Go
+storage of a closed TCPConn and netFD. Each accept acquires a new OS
+socket. The old poll descriptor must have closed and Sysfd must be -1.
+The server initializes a fresh poll registration, resets deadlines and
+applies the listener's ordinary TCP options. The [IPv4 helper](../src/syscall/httpaccept_linux_amd64.go)
+returns socket addresses by value. RawRead supplies the listener lock
+and readiness wait. IPv6 uses the standard address conversion path.
+The [socket tests](../src/net/httpaccept_linux_amd64_test.go) exercise
+peer and local addresses, nonblocking and close-on-exec flags, expired
+deadlines, reads after reuse, listener timeouts and closed listeners.
+
+### TCP reuse under load
+
+In the million-request workload with 100,000 TCP connections,
+median final RSS dropped 88.35% from 81.41 to 9.48 MiB. Stock Go used
+13.20 MiB. The updated server used 7.20 MiB with 16 fixed connections.
+Across the three rotating trials the last 500,000 requests added
+0, 8, 40 KiB respectively.
+
+![HTTP/1.1 server RSS for 100,000 connections](nogc-tcp.svg)
+
+The [CSV](nogc-tcp.csv) records three rotating-order trials of each
+release build on each workload, a separate diagnostic and an extended
+release run. Each row in the table gives the median of three trials per
+column. The graph shows the first rotate trial for each build. Request
+reuse is [7ffd00ad](https://github.com/neevets/go-nogc/commit/7ffd00ad792d1ff9941f10a50431ebeaee12274b).
+The unchanged http-echo source, 16 clients, host settings and wire
+checks are the same as in the turnover comparison below.
+
+| Workload | Build | Requests/s | p50 µs | p99 µs | p99.9 µs | Halfway KiB | Final KiB | GC traces |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| rotate | Go 1.27.5 | 141,334 | 86.333 | 548.554 | 2,192.463 | 13,636 | 13,516 | 1,015 |
+| rotate | Request reuse | 136,661 | 94.912 | 488.348 | 1,593.986 | 45,692 | 83,364 | 0 |
+| rotate | TCP reuse | 141,290 | 94.060 | 416.201 | 1,484.245 | 9,668 | 9,708 | 0 |
+| keep | Go 1.27.5 | 163,226 | 81.888 | 385.111 | 933.073 | 13,684 | 13,536 | 857 |
+| keep | Request reuse | 158,223 | 90.441 | 288.546 | 965.320 | 7,380 | 7,404 | 0 |
+| keep | TCP reuse | 159,060 | 89.513 | 284.874 | 858.134 | 7,324 | 7,368 | 0 |
+| single | Go 1.27.5 | 16,143 | 243.783 | 6,528.169 | 11,438.990 | 13,348 | 13,296 | 139 |
+| single | Request reuse | 19,149 | 239.653 | 6,304.414 | 12,355.215 | 45,824 | 83,520 | 0 |
+| single | TCP reuse | 17,141 | 238.504 | 5,800.915 | 11,216.203 | 9,856 | 9,892 | 0 |
+
+- **rotate** ran one million GETs, alternating / and /health and
+  reconnecting after every ten requests. Median throughput changed by
+  +3.39% relative to request reuse.
+- **keep** used one million requests with fixed connections and one
+  route per client. Median throughput changed by +0.53%.
+- **single** opened a TCP connection for each of 100,000 requests.
+  Median throughput changed by -10.49%. Individual TCP reuse results
+  ranged from 15,264 to 70,627 requests/s. This much variation on shared
+  loopback limits conclusions about speed.
+
+The 27 release trials matched all 18,900,000 wire responses against
+the sampled stock reference per path. A separate uninterrupted extended
+run on the updated release matched another 3,000,000 replies over
+300,000 connections with zero collection traces. RSS was 9,420 KiB
+at 300,000 requests, 9,524 KiB halfway and 9,504 KiB at the end.
+Measurements between batches can miss temporary peaks.
+
+The processheapstats rotate run matched all one million replies.
+It reported 99,976 TCP handoffs, zero connection context promotions,
+999,979 request storage reuses, 1,000,000 snapshots and NumGC zero.
+Cumulative Mallocs fell from 1,502,201 in the earlier turnover
+diagnostic to 2,462. HeapAlloc increased by 23,000 bytes and Mallocs
+increased by 155 in the final half. The data support a large reduction
+on these two IPv4 routes. They do not prove a memory bound. Retaining
+handlers, TLS, large inputs and connection failures can still grow the
+process heap.
+
+### TCP validation and limitations
+
+In an independent IPv4 check, a fresh release process served one warmup
+and 10,000 sequential GETs with Connection set to close. The client
+read each response through EOF. Sampling /proc/PID/fd after warmup and
+after each 1,000 requests found six descriptors including one listening
+socket in all eleven samples. The native IPv4 helper bypasses the
+poll.Accept4Func test hook, so the net test harness's accept counter
+does not measure all of these accepts.
+
+The full short race suite passed 640 active top-level tests, including
+16 HTTP ownership tests. The ordinary runtime supplied race detection.
+The processheap build still passed 621 of 624 active upstream HTTP
+tests. The same three collection-dependent cases failed or timed out.
+The standalone audit and the 230-package self-build passed.
+
+The IPv4 and IPv6 socket tests passed five times in each mode. The
+broader network selection hit EPERM for unix and unixpacket in
+TestCloseRead, TestCloseWrite and TestListenerClose in both normal
+and processheap builds. With only these six subtests excluded, 26
+top-level tests passed and four skipped in each build, including passes
+for all three TCP subtests. The selected syscall tests passed. Vet passed
+for net and net/http. In processheap with the ownership test tag, vet
+reported the existing uintptr conversion at syscall/syscall_unix.go
+line 62. Removing the new syscall file with an overlay reproduced the
+identical warning.
+
+```sh
+GOEXPERIMENT=processheap CGO_ENABLED=0 bin/go test -count=5 -tags=httpownershiptest -run='^TestHTTPAcceptTCP$' net
+GOEXPERIMENT= CGO_ENABLED=1 bin/go test -race -count=5 -tags=httpownershiptest -run='^TestHTTPAcceptTCP$' net
+sh src/cmd/compile/internal/test/testdata/nogc/httpownership.sh
+```
+
 ### HTTP connection turnover
+
+The following measurements predate TCP storage reuse.
 
 Changing clients exposed a growth pattern hidden by the persistent
 connection benchmark. At one million requests over 100,000 TCP
@@ -1069,7 +1203,7 @@ verify the idle bound, buffer scrubbing, single ownership and saved
 headers across clients. Eight concurrent clients half-close 128 TCP
 connections and verify their individual responses. The four additions
 passed 25 repetitions under processheap and 20 under the ordinary race
-runtime. The full short race run passed all 637 active top-level tests,
+runtime. The earlier short race run passed all 637 active top-level tests,
 including 13 ownership tests, with eight skips.
 
 ```sh
@@ -1124,8 +1258,9 @@ done
 "$out/load" -reference "$out/stock" -server "$out/arena" -n=3000000
 ```
 
-To repeat the turnover tests, set PREVIOUS to the release built at
-74703f61. Use the same binaries and directories as above. The CSV
+To repeat the TCP comparison, set PREVIOUS to the release built at
+7ffd00ad. For the earlier turnover comparison, compare 74703f61 with
+7ffd00ad. Use the same binaries and directories as above. The CSV
 records the actual execution order, including the diagnostic between
 the first and second keep and single rounds.
 
@@ -1136,6 +1271,7 @@ for bin in "$out/stock" "$PREVIOUS" "$out/arena"; do
     "$out/load" -reference "$out/stock" -server "$bin" -n=100000 -reconnect=1 -alternate
 done
 "$out/load" -reference "$out/stock" -server "$out/stats" -n=1000000 -reconnect=10 -alternate
+"$out/load" -reference "$out/stock" -server "$out/arena" -n=3000000 -reconnect=10 -alternate
 ```
 
 For the intermediate controls, bootstrap the linked revisions in

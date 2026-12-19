@@ -347,7 +347,18 @@ client transports remain outside the audited subset.
 
 ## HTTP request storage and third-party workloads
 
-**Connection turnover still grows memory.** With 100,000 TCP connections
+**TCP storage reuse reduced median final RSS from 81.41 to 9.48 MiB**
+for one million requests over 100,000 IPv4 connections. Stock Go used
+13.20 MiB. A separate run matched all three million responses over
+300,000 connections. Some heap allocations remain. The optimization
+requires a plain listener and private handlers throughout the connection.
+See the [TCP audit](nogc-audit.md#tcp-storage-reuse) and [raw data](nogc-tcp.csv).
+
+![HTTP/1.1 server memory with TCP reuse](nogc-tcp.svg)
+
+### Earlier request storage comparison
+
+Before TCP reuse, with 100,000 TCP connections
 serving one million GETs, reusing cleared HTTP/1 request storage between
 clients reduced median final RSS from 432.32 to 81.28 MiB. Stock Go used
 13.28 MiB. The same updated binary used 7.22 MiB with 16 fixed connections.
@@ -452,7 +463,7 @@ moves byte buffers from one producer to one to four cooperative workers
 running the same consumer on a single thread.
 The [worker echo server](nogc-audit.md#cooperative-network-io-on-linuxamd64)
 now parks individual handlers on epoll and closes their connections on
-return. In processheap, measure connection objects, descriptors and
-cancellation contexts separately before attempting any further reuse.
-Vary headers and handler eligibility under sustained load to measure
-the cost of detached input buffers and unproven requests.
+return. In processheap, vary headers and handler eligibility under
+sustained load. Measure how often connection context creation and
+retained input strings prevent reuse. Compare TLS and plaintext
+separately before considering further changes.
