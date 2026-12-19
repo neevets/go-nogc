@@ -40,8 +40,8 @@ func (a *requestArena) begin() {
 	a.active = true
 }
 
-// Only the private copy made by chunkWriter may be recycled. Never
-// recycle handlerHeader, Request, contexts or user-visible header values.
+// This pool only owns the private copy made by chunkWriter. The
+// separate request slot needs a compiler proof to reuse handler state.
 // Limit both dimensions so an unusual response cannot grow the pool.
 func (a *requestArena) snapshot(h Header) Header {
 	if !a.active || a.headers != nil || h == nil || len(h) > 8 {

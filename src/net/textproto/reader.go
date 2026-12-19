@@ -521,6 +521,15 @@ func (r *Reader) ReadMIMEHeader() (MIMEHeader, error) {
 // readMIMEHeader is a version of ReadMIMEHeader which takes a limit on the header size.
 // It is called by the mime/multipart and net/http package.
 func readMIMEHeader(r *Reader, maxMemory, maxHeaders int64) (MIMEHeader, error) {
+	return readMIMEHeaderInto(r, maxMemory, maxHeaders, nil, nil)
+}
+
+// readMIMEHeaderInto optionally accepts an empty, exclusively owned map
+// and storage for the initial value slices. Parsing and limits are shared
+// with ReadMIMEHeader. Strings always have independent backing memory.
+//
+//go:linkname readMIMEHeaderInto
+func readMIMEHeaderInto(r *Reader, maxMemory, maxHeaders int64, m MIMEHeader, strs []string) (MIMEHeader, error) {
 	if maxMemory < 0 {
 		return nil, errMessageTooLarge
 	}
@@ -528,16 +537,13 @@ func readMIMEHeader(r *Reader, maxMemory, maxHeaders int64) (MIMEHeader, error) 
 	// Avoid lots of small slice allocations later by allocating one
 	// large one ahead of time which we'll cut up into smaller
 	// slices. If this isn't big enough later, we allocate small ones.
-	var strs []string
-	hint := r.upcomingHeaderKeys()
-	if hint > 0 {
-		if hint > 1000 {
-			hint = 1000 // set a cap to avoid overallocation
+	if m == nil {
+		hint := min(r.upcomingHeaderKeys(), 1000)
+		if hint > 0 {
+			strs = make([]string, hint)
 		}
-		strs = make([]string, hint)
+		m = make(MIMEHeader, hint)
 	}
-
-	m := make(MIMEHeader, hint)
 
 	// The first line cannot start with a leading space.
 	if buf, err := r.R.Peek(1); err == nil && (buf[0] == ' ' || buf[0] == '\t') {

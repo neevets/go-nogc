@@ -572,6 +572,7 @@ func NextArenaHint() (uintptr, bool) {
 	return mheap_.arenaHints.addr, true
 }
 
+type HTTPPrivateState = httpPrivateState
 type G = g
 
 type Sudog = sudog

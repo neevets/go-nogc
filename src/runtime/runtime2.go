@@ -580,6 +580,7 @@ type g struct {
 	trace gTraceState
 
 	requestArena processHeapArena
+	httpPrivate  httpPrivateState
 
 	// Per-G GC state
 

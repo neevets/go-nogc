@@ -18,7 +18,7 @@ func TestSizeof(t *testing.T) {
 	const _64bit = unsafe.Sizeof(uintptr(0)) == 8
 	const xreg = unsafe.Sizeof(runtime.XRegPerG{}) // Varies per architecture
 	// Only processheap on linux/amd64 has per-G HTTP loan state.
-	const requestBytes = 56 * goexperiment.ProcessHeapInt
+	const requestBytes = 56*goexperiment.ProcessHeapInt + unsafe.Sizeof(runtime.HTTPPrivateState{})
 	var tests = []struct {
 		val    any     // type as a value
 		_32bit uintptr // size on 32bit platforms

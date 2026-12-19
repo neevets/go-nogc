@@ -135,7 +135,7 @@ func (p *process) finish() {
 	}
 	fmt.Printf("gc_traces=%d exit=%d\n", len(regexp.MustCompile("(?m)^gc [0-9]+ @").FindAll(trace, -1)), p.cmd.ProcessState.ExitCode())
 	for _, l := range strings.Split(string(trace), "\n") {
-		if strings.HasPrefix(l, "processheap ") || strings.Contains(l, "nogcstats") {
+		if strings.HasPrefix(l, "http private=") || strings.HasPrefix(l, "processheap ") || strings.Contains(l, "nogcstats") {
 			fmt.Println(l)
 		}
 	}

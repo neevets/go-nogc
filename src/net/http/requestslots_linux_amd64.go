@@ -1,0 +1,139 @@
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+//go:build (goexperiment.processheap || (race && httpownershiptest)) && linux && amd64
+
+package http
+
+import (
+	"context"
+	"net"
+	"reflect"
+	"unsafe"
+)
+
+//go:linkname httpPrivateHandler runtime.httpPrivateHandler
+func httpPrivateHandler(uintptr) bool
+
+//go:linkname httpSetPrivateSlot runtime.httpSetPrivateSlot
+func httpSetPrivateSlot(unsafe.Pointer) unsafe.Pointer
+
+//go:linkname httpPrivateSlot runtime.httpPrivateSlot
+func httpPrivateSlot() unsafe.Pointer
+
+const useRequestSlots = true
+
+// Unrelated maps (including ones passed to helpers by the application)
+// always retain the normal Header.Set semantics. Give each Set its own
+// one-element slice with no spare capacity, even for a repeated key.
+func setPrivateHeader(h Header, key, value string) bool {
+	s := (*requestSlot)(httpPrivateSlot())
+	if s == nil || s.used == len(s.sets) || reflect.ValueOf(h).Pointer() != reflect.ValueOf(s.out).Pointer() {
+		return false
+	}
+	i := s.used
+	s.used++
+	s.sets[i] = value
+	h[CanonicalHeaderKey(key)] = s.sets[i : i+1 : i+1]
+	return true
+}
+
+// One typed slot per HTTP/1 connection. A fresh slot is ordinary Go
+// memory, fully valid even if the request escapes. Only a proven handler
+// may authorize the next request to overwrite its slot.
+type requestSlots struct {
+	slot  *requestSlot
+	ready bool
+	plain bool
+}
+
+func (a *requestSlots) postponed() bool { return a.plain }
+
+func (a *requestSlots) take(h Handler) *requestSlot {
+	a.plain = false
+	switch f := h.(type) {
+	case nil, *ServeMux:
+	case HandlerFunc:
+		if f == nil || !httpPrivateHandler(reflect.ValueOf(f).Pointer()) {
+			*a = requestSlots{}
+			return nil
+		}
+	default:
+		*a = requestSlots{}
+		return nil
+	}
+	if !a.ready {
+		a.slot = &requestSlot{in: make(Header, 8), out: make(Header, 8)}
+	} else if slotStats {
+		slotReuses.Add(1)
+	}
+	a.ready = false
+	return a.slot
+}
+
+// For native, bodyless TCP requests with the default context chain,
+// postpone installing the disconnect watcher until dispatch. Proven
+// handlers cannot observe Request.Context or ResponseWriter.CloseNotify.
+// The next keep-alive read still observes a disconnect or pipelined input.
+func (a *requestSlots) deferWatch(c *conn, r *Request) bool {
+	_, tcp := c.rwc.(*net.TCPConn)
+	a.plain = a.slot != nil && tcp && c.server.BaseContext == nil && c.server.ConnContext == nil &&
+		c.server.ConnState == nil && (r.Method == "GET" || r.Method == "HEAD") &&
+		r.Body == NoBody && r.RequestURI != "*" && r.Header.get("Expect") == "" && !r.isH2Upgrade()
+	return a.plain
+}
+
+func (a *requestSlots) serve(s *Server, w *response) {
+	sh := serverHandler{s}
+	if a.slot == nil {
+		sh.ServeHTTP(w, w.req)
+		return
+	}
+	r := w.req
+	h := sh.handlerForRequest(r)
+	if mux, ok := h.(*ServeMux); ok {
+		h = mux.handlerForRequest(w, r)
+		if h == nil {
+			a.slot = nil
+			return
+		}
+	}
+	// The handler receives a normal request in both cases. Discarding
+	// our reference leaves the whole allocation intact, including any
+	// URL, map, value slices or writer retained by arbitrary code.
+	f, ok := h.(HandlerFunc)
+	if !ok || f == nil || r.Body != NoBody || r.Method != "GET" && r.Method != "HEAD" || len(r.Header) > 8 ||
+		!httpPrivateHandler(reflect.ValueOf(f).Pointer()) {
+		a.slot = nil
+		if a.plain {
+			r.ctx, w.cancelCtx = context.WithCancel(r.ctx)
+			w.conn.r.startBackgroundRead()
+		}
+		if slotStats {
+			slotFallbacks.Add(1)
+		}
+	} else {
+		prev := httpSetPrivateSlot(unsafe.Pointer(a.slot))
+		defer httpSetPrivateSlot(prev)
+	}
+	h.ServeHTTP(w, r)
+}
+
+func (a *requestSlots) finish() {
+	s := a.slot
+	if s == nil {
+		return
+	}
+	if len(s.out) > 8 {
+		a.slot = nil
+		return
+	}
+	clear(s.in)
+	clear(s.out)
+	*s = requestSlot{in: s.in, out: s.out}
+	a.ready = true
+	if slotStats {
+		recordPrivateSlot()
+	}
+}

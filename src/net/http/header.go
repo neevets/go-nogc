@@ -37,6 +37,9 @@ func (h Header) Add(key, value string) {
 // canonicalized by [textproto.CanonicalMIMEHeaderKey].
 // To use non-canonical keys, assign to the map directly.
 func (h Header) Set(key, value string) {
+	if useRequestSlots && setPrivateHeader(h, key, value) {
+		return
+	}
 	textproto.MIMEHeader(h).Set(key, value)
 }
 

@@ -418,7 +418,15 @@ func Parse(rawURL string) (*URL, error) {
 // The string url is assumed not to have a #fragment suffix.
 // (Web browsers strip #fragment before sending the URL to a web server.)
 func ParseRequestURI(rawURL string) (*URL, error) {
-	url, err := parse(rawURL, true)
+	return parseRequestURIInto(rawURL, nil)
+}
+
+// parseRequestURIInto is shared with the HTTP/1 server. A supplied
+// destination must be zeroed and private to the current request.
+//
+//go:linkname parseRequestURIInto
+func parseRequestURIInto(rawURL string, dst *URL) (*URL, error) {
+	url, err := parseInto(rawURL, true, dst)
 	if err != nil {
 		return nil, &Error{"parse", rawURL, err}
 	}
@@ -430,6 +438,10 @@ func ParseRequestURI(rawURL string) (*URL, error) {
 // in which case only absolute URLs or path-absolute relative URLs are allowed.
 // If viaRequest is false, all forms of relative URLs are allowed.
 func parse(rawURL string, viaRequest bool) (*URL, error) {
+	return parseInto(rawURL, viaRequest, nil)
+}
+
+func parseInto(rawURL string, viaRequest bool, url *URL) (*URL, error) {
 	var rest string
 	var err error
 
@@ -440,7 +452,9 @@ func parse(rawURL string, viaRequest bool) (*URL, error) {
 	if rawURL == "" && viaRequest {
 		return nil, errors.New("empty url")
 	}
-	url := new(URL)
+	if url == nil {
+		url = new(URL)
+	}
 
 	if rawURL == "*" {
 		url.Path = "*"

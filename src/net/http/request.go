@@ -1099,10 +1099,36 @@ func readRequest(b *bufio.Reader) (req *Request, err error) {
 }
 
 func readRequestLimit(b *bufio.Reader, maxHeaders int64) (req *Request, err error) {
+	return readRequestInto(b, maxHeaders, nil)
+}
+
+//go:linkname readMIMEHeaderInto net/textproto.readMIMEHeaderInto
+func readMIMEHeaderInto(*textproto.Reader, int64, int64, textproto.MIMEHeader, []string) (textproto.MIMEHeader, error)
+
+//go:linkname parseRequestURIInto net/url.parseRequestURIInto
+func parseRequestURIInto(string, *url.URL) (*url.URL, error)
+
+// requestSlot is typed storage. Maps, slice elements and URL pointers
+// never reside in the pointer-free byte allocator.
+type requestSlot struct {
+	req     Request
+	url     url.URL
+	res     response
+	in, out Header
+	values  [8]string
+	sets    [8]string
+	used    int
+}
+
+func readRequestInto(b *bufio.Reader, maxHeaders int64, slot *requestSlot) (req *Request, err error) {
 	tp := newTextprotoReader(b)
 	defer putTextprotoReader(tp)
 
-	req = new(Request)
+	if useRequestSlots && slot != nil {
+		req = &slot.req
+	} else {
+		req = new(Request)
+	}
 
 	// First line: GET /index.html HTTP/1.0
 	var s string
@@ -1142,7 +1168,12 @@ func readRequestLimit(b *bufio.Reader, maxHeaders int64) (req *Request, err erro
 		rawurl = "http://" + rawurl
 	}
 
-	if req.URL, err = url.ParseRequestURI(rawurl); err != nil {
+	if useRequestSlots && slot != nil {
+		req.URL, err = parseRequestURIInto(rawurl, &slot.url)
+	} else {
+		req.URL, err = url.ParseRequestURI(rawurl)
+	}
+	if err != nil {
 		return nil, err
 	}
 
@@ -1152,7 +1183,12 @@ func readRequestLimit(b *bufio.Reader, maxHeaders int64) (req *Request, err erro
 	}
 
 	// Subsequent lines: Key: value.
-	mimeHeader, err := readMIMEHeader(tp, math.MaxInt64, maxHeaders)
+	var mimeHeader textproto.MIMEHeader
+	if useRequestSlots && slot != nil {
+		mimeHeader, err = readMIMEHeaderInto(tp, math.MaxInt64, maxHeaders, textproto.MIMEHeader(slot.in), slot.values[:])
+	} else {
+		mimeHeader, err = readMIMEHeader(tp, math.MaxInt64, maxHeaders)
+	}
 	if err != nil {
 		// TODO: Add a distinguishable error to net/textproto.
 		if err.Error() == "message too large" {

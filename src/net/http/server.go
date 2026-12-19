@@ -253,6 +253,7 @@ var (
 
 // A conn represents the server side of an HTTP connection.
 type conn struct {
+	slots requestSlots
 	// server is the server on which the connection arrived.
 	// Immutable; never nil.
 	server *Server
@@ -1048,7 +1049,11 @@ func (c *conn) readRequest(ctx context.Context) (w *response, err error) {
 		peek, _ := c.bufr.Peek(4) // ReadRequest will get err below
 		c.bufr.Discard(numLeadingCRorLF(peek))
 	}
-	req, err := readRequestLimit(c.bufr, int64(c.server.maxHeaderValueCount()))
+	var slot *requestSlot
+	if useRequestSlots {
+		slot = c.slots.take(c.server.Handler)
+	}
+	req, err := readRequestInto(c.bufr, int64(c.server.maxHeaderValueCount()), slot)
 	if err != nil {
 		if c.r.hitReadLimit() {
 			return nil, errTooLarge
@@ -1083,7 +1088,12 @@ func (c *conn) readRequest(ctx context.Context) (w *response, err error) {
 	}
 	delete(req.Header, "Host")
 
-	ctx, cancelCtx := context.WithCancel(ctx)
+	var cancelCtx context.CancelFunc
+	if useRequestSlots && c.slots.deferWatch(c, req) {
+		cancelCtx = func() {}
+	} else {
+		ctx, cancelCtx = context.WithCancel(ctx)
+	}
 	req.ctx = ctx
 	req.RemoteAddr = c.remoteAddr
 	req.TLS = c.tlsState
@@ -1099,12 +1109,18 @@ func (c *conn) readRequest(ctx context.Context) (w *response, err error) {
 
 	c.rwc.SetReadDeadline(wholeReqDeadline)
 
-	w = &response{
+	var output Header
+	if useRequestSlots && slot != nil {
+		w, output = &slot.res, slot.out
+	} else {
+		w, output = new(response), make(Header)
+	}
+	*w = response{
 		conn:          c,
 		cancelCtx:     cancelCtx,
 		req:           req,
 		reqBody:       reqBody,
-		handlerHeader: make(Header),
+		handlerHeader: output,
 		contentLength: -1,
 
 		// We populate these ahead of time so we're not
@@ -2154,10 +2170,13 @@ func (c *conn) serve(ctx context.Context) {
 		// Start background read, which detects when a client has closed its connection
 		// while a request handler is still running. When the request has a body, we
 		// start the background read only after the entire body has been consumed.
-		if w.reqBody.bodyRemains() {
-			w.reqBody.registerOnHitEOF(w.conn.r.startBackgroundRead)
-		} else {
-			w.conn.r.startBackgroundRead()
+		// If postponed, slots.serve decides after resolving the actual handler.
+		if !useRequestSlots || !c.slots.postponed() {
+			if w.reqBody.bodyRemains() {
+				w.reqBody.registerOnHitEOF(w.conn.r.startBackgroundRead)
+			} else {
+				w.conn.r.startBackgroundRead()
+			}
 		}
 
 		// HTTP cannot have multiple simultaneous active requests.[*]
@@ -2171,7 +2190,11 @@ func (c *conn) serve(ctx context.Context) {
 			w.arena.begin()
 		}
 		inFlightResponse = w
-		serverHandler{c.server}.ServeHTTP(w, w.req)
+		if useRequestSlots {
+			c.slots.serve(c.server, w)
+		} else {
+			serverHandler{c.server}.ServeHTTP(w, w.req)
+		}
 		inFlightResponse = nil
 		w.cancelCtx()
 		if c.hijacked() {
@@ -2191,8 +2214,13 @@ func (c *conn) serve(ctx context.Context) {
 		}
 		c.setState(c.rwc, StateIdle, runHooks)
 		c.curReq.Store(nil)
+		if useRequestSlots {
+			// finishRequest has flushed and joined the background read.
+			// This is the only edge that permits reuse on this connection.
+			c.slots.finish()
+		}
 
-		if !w.conn.server.doKeepAlives() {
+		if !c.server.doKeepAlives() {
 			// We're in shutdown mode. We might've replied
 			// to the user without "Connection: close" and
 			// they might think they can send another
@@ -2927,12 +2955,20 @@ func (mux *ServeMux) matchingMethods(host, path string) []string {
 // ServeHTTP dispatches the request to the handler whose
 // pattern most closely matches the request URL.
 func (mux *ServeMux) ServeHTTP(w ResponseWriter, r *Request) {
+	if h := mux.handlerForRequest(w, r); h != nil {
+		h.ServeHTTP(w, r)
+	}
+}
+
+// Resolve only once so concurrent registration cannot invalidate a
+// decision made about the handler actually called.
+func (mux *ServeMux) handlerForRequest(w ResponseWriter, r *Request) Handler {
 	if r.RequestURI == "*" {
 		if r.ProtoAtLeast(1, 1) {
 			w.Header().Set("Connection", "close")
 		}
 		w.WriteHeader(StatusBadRequest)
-		return
+		return nil
 	}
 	var h Handler
 	if use121 {
@@ -2940,7 +2976,7 @@ func (mux *ServeMux) ServeHTTP(w ResponseWriter, r *Request) {
 	} else {
 		h, r.Pattern, r.pat, r.matches = mux.findHandler(r)
 	}
-	h.ServeHTTP(w, r)
+	return h
 }
 
 // The four functions below all call ServeMux.register so that callerLocation
@@ -3445,6 +3481,10 @@ type serverHandler struct {
 //
 //go:linkname badServeHTTP net/http.serverHandler.ServeHTTP
 func (sh serverHandler) ServeHTTP(rw ResponseWriter, req *Request) {
+	sh.handlerForRequest(req).ServeHTTP(rw, req)
+}
+
+func (sh serverHandler) handlerForRequest(req *Request) Handler {
 	handler := sh.srv.Handler
 	if handler == nil {
 		handler = DefaultServeMux
@@ -3453,7 +3493,7 @@ func (sh serverHandler) ServeHTTP(rw ResponseWriter, req *Request) {
 		handler = globalOptionsHandler{}
 	}
 
-	handler.ServeHTTP(rw, req)
+	return handler
 }
 
 func badServeHTTP(serverHandler, ResponseWriter, *Request)
