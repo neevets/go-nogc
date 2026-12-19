@@ -233,7 +233,7 @@ func (versionFlag) Set(s string) error {
 		// built before the HTTP proof and its closure identity rule.
 		// Keep this independent of the bootstrap compiler's build ID.
 		if buildcfg.Experiment.ProcessHeap {
-			p += " httpownership=1"
+			p += " httpownership=2"
 		}
 		if strings.Contains(buildcfg.Version, "devel") {
 			p += " buildID=" + buildID

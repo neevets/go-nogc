@@ -18,20 +18,35 @@ import (
 // calls, including the code in any nonescaping deferred closures.
 type httpProof struct {
 	batch
-	seen map[*ir.Func]bool
+	seen      map[*ir.Func]bool
+	text      bool
+	noAdapter bool
+	plans     map[*ir.Func]*httpUses
 }
 
 func checkHTTPHandlers(all []*ir.Func, oracles map[*ir.Func]*ir.ReassignOracle) {
+	if buildcfg.GOOS != "linux" || buildcfg.GOARCH != "amd64" {
+		return
+	}
 	if !(buildcfg.Experiment.ProcessHeap || base.Flag.Race && base.Debug.HTTPOwnership != 0) || base.Flag.N != 0 || base.Flag.CompilingRuntime {
 		return
 	}
-	p := httpProof{batch: batch{reassignOracles: oracles}, seen: make(map[*ir.Func]bool)}
+	b := batch{reassignOracles: oracles}
+	p := httpProof{batch: b, seen: make(map[*ir.Func]bool), plans: make(map[*ir.Func]*httpUses)}
+	text := httpProof{batch: b, seen: make(map[*ir.Func]bool), text: true}
 	for _, fn := range all {
 		if httpHandler(fn) && p.prove(fn) {
 			fn.SetHTTPPrivate(true)
+			fn.SetHTTPText(text.prove(fn))
 			if base.Debug.NoGCReport != 0 || base.Debug.HTTPOwnership != 0 {
 				base.WarnfAt(fn.Pos(), "processheap: private HTTP handler %s", ir.FuncName(fn))
 			}
+		}
+	}
+	// Mutating the IR earlier could change a later caller's proof.
+	for _, fn := range all {
+		if plan := p.plans[fn]; plan != nil {
+			plan.lowerHTTPLog()
 		}
 	}
 }
@@ -72,6 +87,9 @@ func (p *httpProof) prove(fn *ir.Func) bool {
 	if u.unsafe(fn) {
 		return false
 	}
+	if p.plans != nil {
+		p.plans[fn] = &u
+	}
 	p.seen[fn] = true
 	return true
 }
@@ -101,10 +119,12 @@ func (p *httpProof) forwards(fn *ir.Func, c *ir.CallExpr) bool {
 }
 
 type httpUses struct {
-	proof *httpProof
-	fn    *ir.Func
-	r, w  *ir.Name
-	path  []ir.Node
+	proof    *httpProof
+	fn       *ir.Func
+	r, w     *ir.Name
+	path     []ir.Node
+	logs     []*ir.CallExpr
+	adapters []*ir.Name
 }
 
 func (u *httpUses) parent(i int) ir.Node {
@@ -116,6 +136,11 @@ func (u *httpUses) parent(i int) ir.Node {
 
 func (u *httpUses) unsafe(n ir.Node) bool {
 	switch n.Op() {
+	case ir.OCALLFUNC:
+		c := n.(*ir.CallExpr)
+		if u.proof.plans != nil && httpPrint(c) {
+			u.logs = append(u.logs, c)
+		}
 	case ir.OGO:
 		return true
 	case ir.OCLOSURE:
@@ -166,7 +191,7 @@ func httpMethod(n ir.Node, recv ir.Node, method string) bool {
 
 func (u *httpUses) request(n ir.Node) bool {
 	if httpMethod(u.parent(1), n, "UserAgent") {
-		return true
+		return !u.proof.text || u.printedString(1)
 	}
 	switch x := u.parent(1).(type) {
 	case *ir.CallExpr:
@@ -178,14 +203,19 @@ func (u *httpUses) request(n ir.Node) bool {
 		next := u.parent(2)
 		switch x.Sel.Name {
 		case "Header":
-			return httpMethod(next, x, "Get")
+			return httpMethod(next, x, "Get") && (!u.proof.text || u.printedString(2))
 		case "URL":
 			y, ok := next.(*ir.SelectorExpr)
-			return ok && y.Op() == ir.ODOTPTR && y.X == x && y.Type().IsString() && u.parent(3) != nil && u.parent(3).Op() != ir.OADDR
+			if !ok || y.Op() != ir.ODOTPTR || y.X != x || !y.Type().IsString() {
+				return false
+			}
+			return u.parent(3) != nil && u.parent(3).Op() != ir.OADDR && (!u.proof.text || u.printedString(2))
 		default:
-			// Strings retain their independent, immutable backing stores.
-			// An address into a string field would retain the slot itself.
-			return (x.Type().IsString() || !x.Type().HasPointers()) && next != nil && next.Op() != ir.OADDR
+			// Even a bare string assignment can publish input bytes.
+			if next == nil || next.Op() == ir.OADDR {
+				return false
+			}
+			return !x.Type().HasPointers() || x.Type().IsString() && (!u.proof.text || u.printedString(1))
 		}
 	}
 	return false
@@ -241,7 +271,7 @@ func (u *httpUses) forwardingWriter(bind *ir.AssignStmt) bool {
 		return false
 	}
 	local, ok := field.X.(*ir.Name)
-	if !ok || local.Class != ir.PAUTO || local.Curfn != u.fn {
+	if !ok || local.Class != ir.PAUTO || local.Curfn != u.fn || u.proof.noAdapter {
 		return false
 	}
 	t := local.Type()
@@ -271,7 +301,19 @@ func (u *httpUses) forwardingWriter(bind *ir.AssignStmt) bool {
 			return false
 		}
 	}
-	return u.adapterUses(u.fn, local, field, "")
+	if !u.adapterUses(u.fn, local, field, "") {
+		return false
+	}
+	// Never move an adapter to the stack if a downstream adapter
+	// could store its address in a heap-allocated interface field.
+	if u.proof.plans != nil && t.Size() <= 128 && HeapAllocReason(local) == "" {
+		leaf := httpProof{batch: u.proof.batch, seen: make(map[*ir.Func]bool), noAdapter: true}
+		v := httpUses{proof: &leaf}
+		if v.adapterUses(u.fn, local, field, "") {
+			u.adapters = append(u.adapters, local)
+		}
+	}
+	return true
 }
 
 // Inspect every occurrence of the adapter and its receiver, including

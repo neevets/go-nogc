@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	_ "unsafe" // for linkname
+	"unsafe"
 )
 
 // TODO: This should be a distinguishable error (ErrMessageTooLarge)
@@ -521,15 +521,35 @@ func (r *Reader) ReadMIMEHeader() (MIMEHeader, error) {
 // readMIMEHeader is a version of ReadMIMEHeader which takes a limit on the header size.
 // It is called by the mime/multipart and net/http package.
 func readMIMEHeader(r *Reader, maxMemory, maxHeaders int64) (MIMEHeader, error) {
-	return readMIMEHeaderInto(r, maxMemory, maxHeaders, nil, nil)
+	return readMIMEHeaderInto(r, maxMemory, maxHeaders, nil, nil, nil)
+}
+
+// takeText copies bytes before the buffered reader can overwrite them.
+// The HTTP server supplies exclusive storage only after a private request.
+// A missing or full buffer preserves the regular string copy.
+func takeText(dst *[]byte, b []byte) string {
+	if dst == nil || len(b) > len(*dst) || len(b) == 0 {
+		return string(b)
+	}
+	part := (*dst)[:len(b)]
+	copy(part, b)
+	*dst = (*dst)[len(part):]
+	return unsafe.String(unsafe.SliceData(part), len(part))
+}
+
+//go:linkname readLineInto
+func readLineInto(r *Reader, dst []byte) (string, []byte, error) {
+	b, err := r.readLineSlice(-1)
+	s := takeText(&dst, b)
+	return s, dst, err
 }
 
 // readMIMEHeaderInto optionally accepts an empty, exclusively owned map
 // and storage for the initial value slices. Parsing and limits are shared
-// with ReadMIMEHeader. Strings always have independent backing memory.
+// with ReadMIMEHeader. The caller controls the lifetime of dst.
 //
 //go:linkname readMIMEHeaderInto
-func readMIMEHeaderInto(r *Reader, maxMemory, maxHeaders int64, m MIMEHeader, strs []string) (MIMEHeader, error) {
+func readMIMEHeaderInto(r *Reader, maxMemory, maxHeaders int64, m MIMEHeader, strs []string, dst []byte) (MIMEHeader, error) {
 	if maxMemory < 0 {
 		return nil, errMessageTooLarge
 	}
@@ -566,7 +586,7 @@ func readMIMEHeaderInto(r *Reader, maxMemory, maxHeaders int64, m MIMEHeader, st
 		if !ok {
 			return m, ProtocolError(fmt.Sprintf("malformed MIME header line: %q", kv))
 		}
-		key, ok := canonicalMIMEHeaderKey(k)
+		key, ok := canonicalMIMEHeaderKeyInto(k, &dst)
 		if !ok {
 			return m, ProtocolError(fmt.Sprintf("malformed MIME header line: %q", kv))
 		}
@@ -582,7 +602,7 @@ func readMIMEHeaderInto(r *Reader, maxMemory, maxHeaders int64, m MIMEHeader, st
 		}
 
 		// Skip initial spaces in value.
-		value := string(bytes.TrimLeft(v, " \t"))
+		value := takeText(&dst, bytes.TrimLeft(v, " \t"))
 
 		vv := m[key]
 		if vv == nil {
@@ -761,6 +781,10 @@ func validHeaderValueByte(c byte) bool {
 // ReadMIMEHeader accepts header keys containing spaces, but does not
 // canonicalize them.
 func canonicalMIMEHeaderKey(a []byte) (_ string, ok bool) {
+	return canonicalMIMEHeaderKeyInto(a, nil)
+}
+
+func canonicalMIMEHeaderKeyInto(a []byte, dst *[]byte) (_ string, ok bool) {
 	if len(a) == 0 {
 		return "", false
 	}
@@ -806,7 +830,7 @@ func canonicalMIMEHeaderKey(a []byte) (_ string, ok bool) {
 	if v := commonHeader[string(a)]; v != "" {
 		return v, true
 	}
-	return string(a), true
+	return takeText(dst, a), true
 }
 
 // commonHeader interns common header strings.

@@ -12,10 +12,13 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"os"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 //go:noinline
@@ -44,7 +47,7 @@ var savedPath *string
 var savedWriter Header
 var requestCache map[string]*Request
 
-func isPrivate(f HandlerFunc) bool { return httpPrivateHandler(reflect.ValueOf(f).Pointer()) }
+func isPrivate(f HandlerFunc) bool { p, _ := handlerProof(f); return p }
 
 func testRequests(t *testing.T, h Handler) (net.Conn, *bufio.Reader) {
 	t.Helper()
@@ -265,5 +268,198 @@ func TestHTTPPrivateClosureIdentity(t *testing.T) {
 	escaped := wrapPrivateTest(holdPrivateTest)
 	if !isPrivate(safe) || isPrivate(escaped) {
 		t.Fatalf("private=%v retained=%v", isPrivate(safe), isPrivate(escaped))
+	}
+}
+
+var heldText [7]string
+
+//go:noinline
+func privateText(w ResponseWriter, r *Request) {
+	fmt.Fprintf(w, "%s %s %s %s", r.Method, r.RequestURI, r.Proto, r.URL.Path)
+}
+
+// The accessors can be inlined. The destination of their result still
+// matters even when the map and the Request never escape.
+func TestHTTPPrivateStrings(t *testing.T) {
+	done := make(chan struct{})
+	keep := HandlerFunc(func(w ResponseWriter, r *Request) {
+		heldText = [7]string{r.URL.Path, r.Header.Get("X-Name"), r.UserAgent(), r.Host, r.Method, r.RequestURI, r.Proto}
+		close(done)
+	})
+	if private, text := handlerProof(privateText); !private || !text {
+		t.Fatal("missing input proof on scalar print")
+	}
+	if _, text := handlerProof(keep); text {
+		t.Fatal("input proof on published strings")
+	}
+	mux := NewServeMux()
+	mux.HandleFunc("/keep", keep)
+	mux.HandleFunc("/", privateText)
+	c, b := testRequests(t, mux)
+	exchange := func(path, value string) {
+		t.Helper()
+		_, err := fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: %s.test\r\nUser-Agent: agent-%s\r\nX-Name: %s\r\n\r\n", path, value, value, value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := ReadResponse(b, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != 200 || path != "/keep?original" && string(body) != "GET "+path+" HTTP/1.1 "+path {
+			t.Fatalf("path %q status %d body %q, err=%v", path, res.StatusCode, body, err)
+		}
+	}
+	exchange("/prepare", "test")
+	before := slotText.Load()
+	exchange("/keep?original", "saved")
+	if slotText.Load() == before {
+		t.Fatal("retained strings were never backed by a borrowed slab")
+	}
+	<-done
+	want := [7]string{"/keep", "saved", "agent-saved", "saved.test", "GET", "/keep?original", "HTTP/1.1"}
+	for i := range 128 {
+		exchange(fmt.Sprintf("/next/%d", i), fmt.Sprint(i))
+		if heldText != want {
+			t.Fatalf("published text changed after request %d: %q", i, heldText)
+		}
+	}
+	heldText = [7]string{}
+}
+
+// Exercise a slab boundary, repeated values and a non-interned key.
+// A new reader on every iteration rules out aliasing its read buffer.
+func TestHTTPPrivateInputSlab(t *testing.T) {
+	s := &requestSlot{in: make(Header), text: new([1024]byte)}
+	for i := range 32 {
+		path := fmt.Sprintf("/change/%d", i)
+		raw := "GET " + path + " HTTP/1.1\r\nHost: example.org\r\nx-small: " + path + "\r\nX-Small: again\r\nX-Large: " + strings.Repeat("x", 1300) + "\r\n\r\n"
+		r, err := readRequestInto(bufio.NewReader(strings.NewReader(raw)), 10, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.URL.Path != path || len(r.Header["X-Small"]) != 2 || r.Header["X-Small"][0] != path ||
+			r.Header["X-Small"][1] != "again" || len(r.Header.Get("X-Large")) != 1300 {
+			t.Fatal("parser lost request data")
+		}
+		if unsafe.StringData(r.Method) != &s.text[0] || unsafe.StringData(r.Header["X-Small"][0]) != &s.text[len("GET "+path+" HTTP/1.1example.orgX-Small")] {
+			t.Fatal("line or header value did not use private bytes")
+		}
+		a := requestSlots{slot: s}
+		a.finish()
+	}
+}
+
+type privateLogWriter struct{ writes [][]byte }
+
+// Deliberately keep the original slice to exercise fallback for an
+// unknown writer, even beyond the io.Writer contract.
+func (w *privateLogWriter) Write(b []byte) (int, error) {
+	w.writes = append(w.writes, b)
+	return len(b), nil
+}
+
+func TestHTTPPrivateLogging(t *testing.T) {
+	const layout = "2006/01/02 15:04:05"
+	const format = "%v %s %d %v\n"
+	out := &privateLogWriter{}
+	wrote := make(chan struct{}, 1)
+	f := HandlerFunc(func(w ResponseWriter, r *Request) {
+		stamp := time.Unix(42, 0).UTC()
+		defer func() {
+			fmt.Fprintf(out, format, stamp.Format(layout), r.URL.Path, -42, -time.Second)
+			wrote <- struct{}{}
+		}()
+	})
+	if _, text := handlerProof(f); !text {
+		t.Fatal("missing deferred log proof")
+	}
+	c, b := testRequests(t, f)
+	for i := range 32 {
+		if _, err := fmt.Fprintf(c, "GET /%d HTTP/1.1\r\nHost: test\r\n\r\n", i); err != nil {
+			t.Fatal(err)
+		}
+		res, err := ReadResponse(b, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		<-wrote
+	}
+	if len(out.writes) != 32 {
+		t.Fatal("log write count", len(out.writes))
+	}
+	for i, v := range out.writes {
+		want := fmt.Sprintf(format, time.Unix(42, 0).UTC().Format(layout), fmt.Sprintf("/%d", i), -42, -time.Second)
+		if string(v) != want {
+			t.Fatalf("log %d: %q, want %q", i, v, want)
+		}
+	}
+}
+
+func BenchmarkHTTPPrivateReset(b *testing.B) {
+	s := &requestSlot{in: make(Header, 8), out: make(Header, 8), text: new([1024]byte), log: new(requestLog)}
+	b.ReportAllocs()
+	for b.Loop() {
+		s.in["User-Agent"] = s.values[:1:1]
+		s.out["X-Name"] = s.sets[:1:1]
+		s.out["X-Version"] = s.sets[1:2:2]
+		s.reset()
+	}
+}
+
+func TestHTTPPrivateFileLog(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	const layout = "2006-01-02T15:04:05.000000000Z07:00"
+	const format = "%s %s %d %v %v\n"
+	stamp := time.Unix(42, 121).UTC()
+	h := HandlerFunc(func(w ResponseWriter, r *Request) {
+		fmt.Fprintf(f, format, stamp.Format(layout), r.URL.Path, 0, time.Duration(0), stamp.Format(layout))
+	})
+	if _, text := handlerProof(h); !text {
+		t.Fatal("missing proof for file log")
+	}
+	c, b := testRequests(t, h)
+	var want strings.Builder
+	for i := range 24 {
+		path := fmt.Sprintf("/item/%d", i)
+		if i == 5 {
+			path = "/" + strings.Repeat("x", 700)
+		}
+		fmt.Fprintf(&want, format, stamp.Format(layout), path, 0, time.Duration(0), stamp.Format(layout))
+		if _, err := fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: local\r\n\r\n", path); err != nil {
+			t.Fatal(err)
+		}
+		res, err := ReadResponse(b, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+	}
+	got, err := os.ReadFile(f.Name())
+	if err != nil || string(got) != want.String() {
+		t.Fatalf("file log mismatch: %q, err=%v", got, err)
+	}
+}
+
+func TestHTTPPrivateStringProof(t *testing.T) {
+	for name, f := range map[string]HandlerFunc{
+		"path":       func(w ResponseWriter, r *Request) { heldText[0] = r.URL.Path },
+		"header":     func(w ResponseWriter, r *Request) { heldText[1] = r.Header.Get("X-Name") },
+		"method":     func(w ResponseWriter, r *Request) { heldText[2] = r.Method },
+		"proto":      func(w ResponseWriter, r *Request) { heldText[3] = r.Proto },
+		"requestURI": func(w ResponseWriter, r *Request) { heldText[4] = r.RequestURI },
+		"format":     func(w ResponseWriter, r *Request) { fmt.Fprintf(w, "%10s", r.Host) },
+		"variadic":   func(w ResponseWriter, r *Request) { args := []any{r.Method}; fmt.Fprintln(w, args...) },
+	} {
+		if _, text := handlerProof(f); text {
+			t.Errorf("unexpected text proof for %s", name)
+		}
 	}
 }

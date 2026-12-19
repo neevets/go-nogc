@@ -249,6 +249,7 @@ const (
 	funcClosureResultsLost                   // closure is called indirectly and we lost track of its results; used by escape analysis
 	funcPackageInit                          // compiler emitted .init func for package
 	funcHTTPPrivate
+	funcHTTPText
 )
 
 type SymAndPos struct {
@@ -268,6 +269,7 @@ func (f *Func) OpenCodedDeferDisallowed() bool { return f.flags&funcOpenCodedDef
 func (f *Func) ClosureResultsLost() bool       { return f.flags&funcClosureResultsLost != 0 }
 func (f *Func) IsPackageInit() bool            { return f.flags&funcPackageInit != 0 }
 
+func (f *Func) SetHTTPText(b bool)                 { f.flags.set(funcHTTPText, b) }
 func (f *Func) SetHTTPPrivate(b bool)              { f.flags.set(funcHTTPPrivate, b) }
 func (f *Func) SetDupok(b bool)                    { f.flags.set(funcDupok, b) }
 func (f *Func) SetWrapper(b bool)                  { f.flags.set(funcWrapper, b) }

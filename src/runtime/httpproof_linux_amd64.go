@@ -15,9 +15,12 @@ import (
 // A wrapper without its own proof must fail closed.
 //
 //go:linkname httpPrivateHandler
-func httpPrivateHandler(pc uintptr) bool {
+func httpPrivateHandler(pc uintptr) (private, text bool) {
 	f := findfunc(pc)
-	return f.valid() && f.entry() == pc && f.flag&abi.FuncFlagHTTPPrivate != 0
+	if !f.valid() || f.entry() != pc || f.flag&abi.FuncFlagHTTPPrivate == 0 {
+		return false, false
+	}
+	return true, f.flag&abi.FuncFlagHTTPText != 0
 }
 
 // This root belongs only to the goroutine executing the proven handler.

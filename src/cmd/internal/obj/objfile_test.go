@@ -52,6 +52,11 @@ func TestContentHashHTTPPrivate(t *testing.T) {
 	if w.contentHash(s) == ordinary {
 		t.Fatal("closures with different request lifetimes must not merge")
 	}
+	private := w.contentHash(s)
+	f.FuncFlag |= abi.FuncFlagHTTPText
+	if w.contentHash(s) == private {
+		t.Fatal("closures with different string lifetimes must not merge")
+	}
 }
 
 func TestContentHash(t *testing.T) {

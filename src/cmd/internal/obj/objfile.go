@@ -437,6 +437,9 @@ func contentHashSection(s *LSym) byte {
 		// about captured handlers. Keep the two classes disjoint even
 		// after TrimInlineHash removes the call-site suffix.
 		if f := s.Func(); f != nil && f.FuncFlag&abi.FuncFlagHTTPPrivate != 0 {
+			if f.FuncFlag&abi.FuncFlagHTTPText != 0 {
+				return 'I'
+			}
 			return 'H'
 		}
 		return 't'

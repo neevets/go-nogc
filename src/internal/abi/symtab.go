@@ -61,6 +61,9 @@ const (
 	// FuncFlagHTTPPrivate certifies the exact HandlerFunc entry point
 	// checked by the compiler's HTTP ownership pass.
 	FuncFlagHTTPPrivate
+
+	// FuncFlagHTTPText additionally permits reusing the input bytes.
+	FuncFlagHTTPText
 )
 
 // A FuncID identifies particular functions that need to be treated

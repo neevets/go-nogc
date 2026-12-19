@@ -14,7 +14,14 @@ import (
 )
 
 //go:linkname httpPrivateHandler runtime.httpPrivateHandler
-func httpPrivateHandler(uintptr) bool
+func httpPrivateHandler(uintptr) (private, text bool)
+
+func handlerProof(f HandlerFunc) (private, text bool) {
+	if f == nil {
+		return false, false
+	}
+	return httpPrivateHandler(reflect.ValueOf(f).Pointer())
+}
 
 //go:linkname httpSetPrivateSlot runtime.httpSetPrivateSlot
 func httpSetPrivateSlot(unsafe.Pointer) unsafe.Pointer
@@ -55,7 +62,7 @@ func (a *requestSlots) take(h Handler) *requestSlot {
 	switch f := h.(type) {
 	case nil, *ServeMux:
 	case HandlerFunc:
-		if f == nil || !httpPrivateHandler(reflect.ValueOf(f).Pointer()) {
+		if private, _ := handlerProof(f); !private {
 			*a = requestSlots{}
 			return nil
 		}
@@ -67,6 +74,9 @@ func (a *requestSlots) take(h Handler) *requestSlot {
 		a.slot = &requestSlot{in: make(Header, 8), out: make(Header, 8)}
 	} else if slotStats {
 		slotReuses.Add(1)
+		if a.slot.text != nil {
+			slotText.Add(1)
+		}
 	}
 	a.ready = false
 	return a.slot
@@ -102,9 +112,9 @@ func (a *requestSlots) serve(s *Server, w *response) {
 	// The handler receives a normal request in both cases. Discarding
 	// our reference leaves the whole allocation intact, including any
 	// URL, map, value slices or writer retained by arbitrary code.
-	f, ok := h.(HandlerFunc)
-	if !ok || f == nil || r.Body != NoBody || r.Method != "GET" && r.Method != "HEAD" || len(r.Header) > 8 ||
-		!httpPrivateHandler(reflect.ValueOf(f).Pointer()) {
+	f, _ := h.(HandlerFunc)
+	private, text := handlerProof(f)
+	if !private || r.Body != NoBody || r.Method != "GET" && r.Method != "HEAD" || len(r.Header) > 8 {
 		a.slot = nil
 		if a.plain {
 			r.ctx, w.cancelCtx = context.WithCancel(r.ctx)
@@ -114,6 +124,15 @@ func (a *requestSlots) serve(s *Server, w *response) {
 			slotFallbacks.Add(1)
 		}
 	} else {
+		// Parsing precedes routing. If this target may publish even
+		// one string, permanently detach the input slab. Existing
+		// strings keep it alive and it cannot be overwritten.
+		if !text {
+			a.slot.text = nil
+		} else if a.slot.text == nil {
+			// Start borrowing on the next keep-alive iteration.
+			a.slot.text = new([1024]byte)
+		}
 		prev := httpSetPrivateSlot(unsafe.Pointer(a.slot))
 		defer httpSetPrivateSlot(prev)
 	}
@@ -129,11 +148,15 @@ func (a *requestSlots) finish() {
 		a.slot = nil
 		return
 	}
-	clear(s.in)
-	clear(s.out)
-	*s = requestSlot{in: s.in, out: s.out}
+	s.reset()
 	a.ready = true
 	if slotStats {
 		recordPrivateSlot()
 	}
+}
+
+func (s *requestSlot) reset() {
+	clear(s.in)
+	clear(s.out)
+	s.requestFields = requestFields{}
 }

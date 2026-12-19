@@ -78,5 +78,8 @@ func setupTextLSym(f *Func, flag int) {
 	base.Ctxt.InitTextSym(f.LSym, flag, f.Pos())
 	if f.flags&funcHTTPPrivate != 0 {
 		f.LSym.Func().FuncFlag |= abi.FuncFlagHTTPPrivate
+		if f.flags&funcHTTPText != 0 {
+			f.LSym.Func().FuncFlag |= abi.FuncFlagHTTPText
+		}
 	}
 }

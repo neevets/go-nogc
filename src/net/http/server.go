@@ -1051,6 +1051,9 @@ func (c *conn) readRequest(ctx context.Context) (w *response, err error) {
 	}
 	var slot *requestSlot
 	if useRequestSlots {
+		// The previous method has been checked for POST. Drop the
+		// last reference before parsing into a borrowed input slab.
+		c.lastMethod = ""
 		slot = c.slots.take(c.server.Handler)
 	}
 	req, err := readRequestInto(c.bufr, int64(c.server.maxHeaderValueCount()), slot)
@@ -1115,20 +1118,14 @@ func (c *conn) readRequest(ctx context.Context) (w *response, err error) {
 	} else {
 		w, output = new(response), make(Header)
 	}
-	*w = response{
-		conn:          c,
-		cancelCtx:     cancelCtx,
-		req:           req,
-		reqBody:       reqBody,
-		handlerHeader: output,
-		contentLength: -1,
+	// Both new(response) and the reset slot are already zeroed.
+	w.conn, w.cancelCtx = c, cancelCtx
+	w.req, w.reqBody = req, reqBody
+	w.handlerHeader, w.contentLength = output, -1
 
-		// We populate these ahead of time so we're not
-		// reading from req.Header after their Handler starts
-		// and maybe mutates it (Issue 14940)
-		wants10KeepAlive: req.wantsHttp10KeepAlive(),
-		wantsClose:       req.wantsClose(),
-	}
+	// Populate these before the handler can mutate req.Header (Issue 14940).
+	w.wants10KeepAlive = req.wantsHttp10KeepAlive()
+	w.wantsClose = req.wantsClose()
 	if isH2Upgrade {
 		w.closeAfterReply = true
 	}

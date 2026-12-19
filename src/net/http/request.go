@@ -1102,8 +1102,11 @@ func readRequestLimit(b *bufio.Reader, maxHeaders int64) (req *Request, err erro
 	return readRequestInto(b, maxHeaders, nil)
 }
 
+//go:linkname readLineInto net/textproto.readLineInto
+func readLineInto(*textproto.Reader, []byte) (string, []byte, error)
+
 //go:linkname readMIMEHeaderInto net/textproto.readMIMEHeaderInto
-func readMIMEHeaderInto(*textproto.Reader, int64, int64, textproto.MIMEHeader, []string) (textproto.MIMEHeader, error)
+func readMIMEHeaderInto(*textproto.Reader, int64, int64, textproto.MIMEHeader, []string, []byte) (textproto.MIMEHeader, error)
 
 //go:linkname parseRequestURIInto net/url.parseRequestURIInto
 func parseRequestURIInto(string, *url.URL) (*url.URL, error)
@@ -1111,13 +1114,29 @@ func parseRequestURIInto(string, *url.URL) (*url.URL, error)
 // requestSlot is typed storage. Maps, slice elements and URL pointers
 // never reside in the pointer-free byte allocator.
 type requestSlot struct {
-	req     Request
-	url     url.URL
-	res     response
 	in, out Header
-	values  [8]string
-	sets    [8]string
-	used    int
+	text    *[1024]byte
+	log     *requestLog
+	requestFields
+}
+
+// Group all transient fields into one reset, leaving the connection's
+// map handles and byte storage untouched.
+type requestFields struct {
+	req       Request
+	url       url.URL
+	res       response
+	values    [8]string
+	sets      [8]string
+	used      int
+	clockUsed bool
+}
+
+// These bytes are separate from parser storage. No input or log
+// buffers are zeroed as part of the structured request reset.
+type requestLog struct {
+	clock [64]byte
+	line  [512]byte
 }
 
 func readRequestInto(b *bufio.Reader, maxHeaders int64, slot *requestSlot) (req *Request, err error) {
@@ -1132,7 +1151,14 @@ func readRequestInto(b *bufio.Reader, maxHeaders int64, slot *requestSlot) (req 
 
 	// First line: GET /index.html HTTP/1.0
 	var s string
-	if s, err = tp.ReadLine(); err != nil {
+	var text []byte
+	if useRequestSlots && slot != nil && slot.text != nil {
+		text = slot.text[:]
+		s, text, err = readLineInto(tp, text)
+	} else {
+		s, err = tp.ReadLine()
+	}
+	if err != nil {
 		return nil, err
 	}
 	defer func() {
@@ -1185,7 +1211,7 @@ func readRequestInto(b *bufio.Reader, maxHeaders int64, slot *requestSlot) (req 
 	// Subsequent lines: Key: value.
 	var mimeHeader textproto.MIMEHeader
 	if useRequestSlots && slot != nil {
-		mimeHeader, err = readMIMEHeaderInto(tp, math.MaxInt64, maxHeaders, textproto.MIMEHeader(slot.in), slot.values[:])
+		mimeHeader, err = readMIMEHeaderInto(tp, math.MaxInt64, maxHeaders, textproto.MIMEHeader(slot.in), slot.values[:], text)
 	} else {
 		mimeHeader, err = readMIMEHeader(tp, math.MaxInt64, maxHeaders)
 	}
