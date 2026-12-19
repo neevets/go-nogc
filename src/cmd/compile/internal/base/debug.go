@@ -62,7 +62,7 @@ type DebugFlags struct {
 	MergeLocalsHTrace     int    `help:"hash-selected trace debug output for locals merging"`
 	Nil                   int    `help:"print information about nil checks"`
 	NoDeadLocals          int    `help:"disable deadlocals pass" concurrent:"ok"`
-	HTTPOwnership         int    `help:"emit HTTP request ownership proofs for race verification"`
+	HTTPOwnership         int    `help:"enable HTTP ownership proofs, use 2 for diagnostics in hybridgc"`
 	NoGCRegion            int    `help:"borrow static byte buffers (1) or use sysAlloc on overflow (2, linux/amd64)" concurrent:"ok"`
 	NoGCReport            int    `help:"report slice placement and possible allocation calls after SSA optimization"`
 	NoGCStrict            int    `help:"reject possible Go heap byte slice makes (1), also reject explicit imports (2)"`

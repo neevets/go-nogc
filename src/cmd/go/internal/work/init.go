@@ -60,6 +60,9 @@ func BuildInit(ld *modload.Loader) {
 	// The runtime, assembler and linker must agree on the entry ABI.
 	// A user-supplied build tag would select only the Go half of it.
 	if cfg.Experiment != nil {
+		if !cfg.Experiment.HybridGC && slices.Contains(cfg.BuildContext.BuildTags, "goexperiment.hybridgc") {
+			base.Fatalf("go: use GOEXPERIMENT=hybridgc instead of -tags=goexperiment.hybridgc")
+		}
 		if !cfg.Experiment.NoGC && slices.Contains(cfg.BuildContext.BuildTags, "goexperiment.nogc") {
 			base.Fatalf("go: use GOEXPERIMENT=nogc instead of -tags=goexperiment.nogc")
 		}

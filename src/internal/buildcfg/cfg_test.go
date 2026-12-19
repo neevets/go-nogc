@@ -211,3 +211,20 @@ func TestProcessHeapExperiment(t *testing.T) {
 		}
 	}
 }
+
+func TestHybridGCExperiment(t *testing.T) {
+	f, err := ParseGOEXPERIMENT("linux", "amd64", "hybridgc")
+	if err != nil || !f.HybridGC || f.NoGC || f.ProcessHeap || f.String() != "hybridgc" {
+		t.Fatalf("hybridgc cache key or isolation: %v, %v", f, err)
+	}
+	for _, name := range []string{"", "none", "hybridgc,nohybridgc", "hybridgc,none", "processheap", "nogc"} {
+		if f, err := ParseGOEXPERIMENT("linux", "amd64", name); err != nil || f.HybridGC {
+			t.Errorf("unexpected hybridgc setting for %s: %v, %v", name, f, err)
+		}
+	}
+	for _, test := range [][3]string{{"linux", "amd64", "nogc,hybridgc"}, {"linux", "amd64", "hybridgc,processheap"}, {"linux", "arm64", "hybridgc"}, {"windows", "amd64", "hybridgc"}} {
+		if _, err := ParseGOEXPERIMENT(test[0], test[1], test[2]); err == nil {
+			t.Errorf("accepted incompatible configuration %v", test)
+		}
+	}
+}

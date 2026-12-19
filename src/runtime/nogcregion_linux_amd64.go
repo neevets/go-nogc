@@ -75,7 +75,7 @@ func nogcRegionSliceOS(length, capacity int, state *[3]int) unsafe.Pointer {
 		return unsafe.Pointer(&zerobase)
 	}
 
-	if goexperiment.ProcessHeap {
+	if goexperiment.ProcessHeap || goexperiment.HybridGC {
 		if state[2] < 0 {
 			if capacity <= -state[2] {
 				p := unsafe.Pointer(uintptr(state[1]))
@@ -150,7 +150,7 @@ func nogcRegionSliceOS(length, capacity int, state *[3]int) unsafe.Pointer {
 }
 
 func nogcRegionReleaseOS(state *[3]int) {
-	if goexperiment.ProcessHeap && state[2] < 0 {
+	if (goexperiment.ProcessHeap || goexperiment.HybridGC) && state[2] < 0 {
 		getg().requestArena.drop()
 		state[1], state[2] = 0, 0
 		return

@@ -165,6 +165,10 @@ func (u *httpUses) lowerHTTPJSON() {
 			field := func(t *types.Type) *types.Field { return types.NewField(c.Pos(), nil, t) }
 			sig = types.NewSignature(nil, []*types.Field{field(c.Args[0].Type()), field(c.Args[1].Type())}, []*types.Field{field(c.Type())})
 		}
+		if buildcfg.Experiment.HybridGC {
+			name += "Slot"
+			sig = addHTTPJSONCache(c)
+		}
 		sym := types.NewPkg("encoding/json", "json").Lookup(name)
 		c.Fun = ir.NewFunc(c.Pos(), c.Pos(), sym, sig).Nname
 	}

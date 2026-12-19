@@ -49,7 +49,7 @@ func planByteRegions(fn *ir.Func) {
 		case ir.OBYTES2STR:
 			// A conversion must snapshot its input even when the result
 			// never escapes. Never turn this into a writable alias.
-			if base.Debug.NoGCRegion == 2 && (buildcfg.Experiment.ProcessHeap || buildcfg.Experiment.NoGC) &&
+			if base.Debug.NoGCRegion == 2 && (buildcfg.Experiment.ProcessHeap || buildcfg.Experiment.HybridGC || buildcfg.Experiment.NoGC) &&
 				n.Esc() == ir.EscNone && len(snapshots) < 4 {
 				snapshots = append(snapshots, n)
 			}

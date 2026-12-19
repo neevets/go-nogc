@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build goexperiment.jsonv2 && (goexperiment.processheap || race)
+//go:build goexperiment.jsonv2 && (goexperiment.processheap || goexperiment.hybridgc || race)
 
 package json
 

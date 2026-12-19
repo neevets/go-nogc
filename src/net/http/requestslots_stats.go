@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build (goexperiment.processheap || (race && httpownershiptest)) && linux && amd64 && (processheapstats || httpownershiptest)
+//go:build (goexperiment.processheap || goexperiment.hybridgc || (race && httpownershiptest)) && linux && amd64 && (processheapstats || httpownershiptest)
 
 package http
 

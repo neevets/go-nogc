@@ -62,6 +62,9 @@ type Flags struct {
 	// short-lived Linux/amd64 process. It keeps the standard scheduler.
 	ProcessHeap bool
 
+	// HybridGC enables deterministic recycling alongside the normal GC.
+	HybridGC bool
+
 	FieldTrack        bool
 	PreemptibleLoops  bool
 	StaticLockRanking bool

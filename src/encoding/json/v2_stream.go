@@ -153,7 +153,7 @@ func (enc *Encoder) Encode(v any) error {
 		b = enc.indentBuf.Bytes()
 	}
 	b = append(b, '\n')
-	if goexperiment.ProcessHeap && len(enc.indentPrefix)+len(enc.indentValue) == 0 {
+	if (goexperiment.ProcessHeap || goexperiment.HybridGC) && len(enc.indentPrefix)+len(enc.indentValue) == 0 {
 		// A value exactly filling the buffer forces append to grow it just
 		// for the newline. Return that capacity to the encoder pool too.
 		// Indented output belongs to enc.indentBuf and must stay separate.

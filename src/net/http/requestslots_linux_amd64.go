@@ -2,12 +2,13 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build (goexperiment.processheap || (race && httpownershiptest)) && linux && amd64
+//go:build (goexperiment.processheap || goexperiment.hybridgc || (race && httpownershiptest)) && linux && amd64
 
 package http
 
 import (
 	"context"
+	"internal/goexperiment"
 	"io"
 	"net"
 	"reflect"
@@ -55,6 +56,11 @@ type requestSlots struct {
 	slot  *requestSlot
 	ready bool
 	plain bool
+	// Kept on the serving connection, separate from the Request and
+	// ResponseWriter that an unproven handler may retain. Neither
+	// reference is accessible to the application or another goroutine.
+	jsonScratch any
+	jsonText    []byte
 }
 
 func (a *requestSlots) postponed() bool { return a.plain }
@@ -154,6 +160,15 @@ func (a *requestSlots) eligible(r *Request) bool {
 	return (r.Method == "GET" || r.Method == "HEAD") && r.Body == NoBody
 }
 
+// JSON scratch is opaque to net/http. Only a proven handler can get
+// this typed, GC-visible cache, and only on its own serving goroutine.
+func privateJSONCache() *any {
+	if s := (*requestSlot)(httpPrivateSlot()); s != nil && s.res.conn != nil {
+		return &s.res.conn.slots.jsonScratch
+	}
+	return nil
+}
+
 // The private decoder appends to this slice. No reuse within a
 // request, even on a nested decode. Large values use immutable storage.
 func privateJSONText() *[]byte {
@@ -161,10 +176,14 @@ func privateJSONText() *[]byte {
 	if s == nil || s.payload == nil || s.req.Body != &s.payload.body {
 		return nil
 	}
-	if s.payload.text == nil {
-		s.payload.text = make([]byte, 0, 4096)
+	text := &s.payload.text
+	if goexperiment.HybridGC && s.res.conn != nil {
+		text = &s.res.conn.slots.jsonText
 	}
-	return &s.payload.text
+	if *text == nil {
+		*text = make([]byte, 0, 4096)
+	}
+	return text
 }
 
 // Called only for a proven single synchronous Decode. The same function
@@ -242,6 +261,10 @@ func (a *requestSlots) serve(s *Server, w *response) {
 }
 
 func (a *requestSlots) finish() {
+	if goexperiment.HybridGC {
+		clear(a.jsonText)
+		a.jsonText = a.jsonText[:0]
+	}
 	s := a.slot
 	if s == nil {
 		return

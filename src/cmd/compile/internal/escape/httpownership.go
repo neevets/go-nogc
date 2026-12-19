@@ -24,11 +24,22 @@ type httpProof struct {
 	plans     map[*ir.Func]*httpUses
 }
 
+func httpProfile() string {
+	if buildcfg.Experiment.HybridGC {
+		return "hybridgc"
+	}
+	return "processheap"
+}
+
+func reportHTTPProof() bool {
+	return base.Debug.HTTPOwnership > 1 || !buildcfg.Experiment.HybridGC && base.Debug.HTTPOwnership != 0
+}
+
 func checkHTTPHandlers(all []*ir.Func, oracles map[*ir.Func]*ir.ReassignOracle) {
 	if buildcfg.GOOS != "linux" || buildcfg.GOARCH != "amd64" {
 		return
 	}
-	if !(buildcfg.Experiment.ProcessHeap || base.Flag.Race && base.Debug.HTTPOwnership != 0) || base.Flag.N != 0 || base.Flag.CompilingRuntime {
+	if !(buildcfg.Experiment.ProcessHeap || (buildcfg.Experiment.HybridGC || base.Flag.Race) && base.Debug.HTTPOwnership != 0) || base.Flag.N != 0 || base.Flag.CompilingRuntime {
 		return
 	}
 	b := batch{reassignOracles: oracles}
@@ -38,8 +49,8 @@ func checkHTTPHandlers(all []*ir.Func, oracles map[*ir.Func]*ir.ReassignOracle) 
 		if httpHandler(fn) && p.prove(fn) {
 			fn.SetHTTPPrivate(true)
 			fn.SetHTTPText(text.prove(fn))
-			if base.Debug.NoGCReport != 0 || base.Debug.HTTPOwnership != 0 {
-				base.WarnfAt(fn.Pos(), "processheap: private HTTP handler %s", ir.FuncName(fn))
+			if base.Debug.NoGCReport != 0 || reportHTTPProof() {
+				base.WarnfAt(fn.Pos(), httpProfile()+": private HTTP handler %s", ir.FuncName(fn))
 			}
 		}
 	}
@@ -158,8 +169,8 @@ func (u *httpUses) unsafe(n ir.Node) bool {
 	case ir.ONAME:
 		name := n.(*ir.Name).Canonical()
 		if name == u.r && !u.request(n) || name == u.w && !u.writer(n) {
-			if base.Debug.HTTPOwnership != 0 {
-				base.WarnfAt(n.Pos(), "processheap: unproven %v in %s, use %v", n, ir.FuncName(u.fn), u.parent(1).Op())
+			if reportHTTPProof() {
+				base.WarnfAt(n.Pos(), httpProfile()+": unproven %v in %s, use %v", n, ir.FuncName(u.fn), u.parent(1).Op())
 			}
 			return true
 		}

@@ -2,11 +2,14 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build goexperiment.processheap && linux && amd64 && processheapstats
+//go:build (goexperiment.processheap || goexperiment.hybridgc) && linux && amd64 && processheapstats
 
 package runtime
 
-import "internal/runtime/atomic"
+import (
+	"internal/goexperiment"
+	"internal/runtime/atomic"
+)
 
 const requestStats = true
 
@@ -19,6 +22,10 @@ func recordRequest(snapshot bool) {
 	if n := requestEnds.Add(1); n%10000 == 0 {
 		var m MemStats
 		ReadMemStats(&m)
-		print("processheap requests=", n, " snapshots=", requestSnapshots.Load(), " loans=", requestLoans.Load(), " spills=", requestSpills.Load(), " mallocs=", m.Mallocs, " heap=", m.HeapAlloc, " gc=", m.NumGC, "\n")
+		profile := "processheap"
+		if goexperiment.HybridGC {
+			profile = "hybridgc"
+		}
+		print(profile, " requests=", n, " snapshots=", requestSnapshots.Load(), " loans=", requestLoans.Load(), " spills=", requestSpills.Load(), " mallocs=", m.Mallocs, " heap=", m.HeapAlloc, " gc=", m.NumGC, "\n")
 	}
 }

@@ -179,6 +179,9 @@ func ParseFlags() {
 
 	Debug.ConcurrentOk = true
 	Debug.CompressInstructions = 1
+	if buildcfg.Experiment.HybridGC {
+		Debug.HTTPOwnership = 1
+	}
 	Debug.MaxShapeLen = 500
 	Debug.AlignHot = 1
 	Debug.InlFuncsWithClosures = 1
@@ -241,10 +244,14 @@ func ParseFlags() {
 		}
 		Debug.ConcurrentOk = false
 	}
-	// ProcessHeap has no collector to recover transient heap buffers.
-	// Keep escaping objects on its normal heap. Eligible local scratch
-	// sites use the existing atomic pool and the Linux mapping cache.
-	if buildcfg.Experiment.ProcessHeap && !Flag.Std && !Flag.Race && !Flag.ASan && !Flag.MSan {
+	// The hybrid target retains the ordinary stack maps, barrier pass
+	// and collector. Never lower pointer-bearing objects into raw storage.
+	if buildcfg.Experiment.HybridGC {
+		Flag.WB = true
+	}
+	// The race detector needs synchronization visible to it. Keep raw
+	// region borrowing off under instrumentation. Typed slots stay active.
+	if (buildcfg.Experiment.ProcessHeap || buildcfg.Experiment.HybridGC) && !Flag.Std && !Flag.Race && !Flag.ASan && !Flag.MSan {
 		Debug.NoGCStack, Debug.NoGCRegion = 1, 2
 		Debug.ConcurrentOk = false
 	}

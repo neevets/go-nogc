@@ -114,7 +114,7 @@ func (u *httpUses) lowerHTTPLog() {
 			redirectHTTP(c, "privateLogf")
 		}
 	}
-	if base.Debug.HTTPOwnership != 0 && len(u.logs)+len(u.adapters) > 0 {
-		base.WarnfAt(u.fn.Pos(), "processheap: %s synchronous prints=%d local adapters=%d", ir.FuncName(u.fn), len(u.logs), len(u.adapters))
+	if reportHTTPProof() && len(u.logs)+len(u.adapters) > 0 {
+		base.WarnfAt(u.fn.Pos(), httpProfile()+": %s synchronous prints=%d local adapters=%d", ir.FuncName(u.fn), len(u.logs), len(u.adapters))
 	}
 }

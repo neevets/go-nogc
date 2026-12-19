@@ -928,7 +928,7 @@ func TryInlineCall(callerfn *ir.Func, call *ir.CallExpr, bigCaller bool, profile
 			}
 		}
 		// Keep the checked body limit visible to the HTTP ownership pass.
-		if (buildcfg.Experiment.ProcessHeap || base.Flag.Race && base.Debug.HTTPOwnership != 0) &&
+		if (buildcfg.Experiment.ProcessHeap || (buildcfg.Experiment.HybridGC || base.Flag.Race) && base.Debug.HTTPOwnership != 0) &&
 			fn.Sym() != nil && fn.Sym().Pkg != nil && fn.Sym().Name == "MaxBytesReader" && fn.Sym().Pkg.Path == "net/http" {
 			return nil
 		}

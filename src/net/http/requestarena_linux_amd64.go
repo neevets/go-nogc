@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build goexperiment.processheap && linux && amd64
+//go:build (goexperiment.processheap || goexperiment.hybridgc) && linux && amd64
 
 package http
 

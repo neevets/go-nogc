@@ -40,7 +40,7 @@ func (u *httpUses) findHTTPDecode() {
 			return
 		}
 		ctor := httpFunction(c.Args[0], "encoding/json", "NewDecoder", 1)
-		if ctor == nil {
+		if ctor == nil || len(ctor.Init()) != 0 || len(ctor.Fun.Init()) != 0 {
 			return
 		}
 		reader := ctor.Args[0]
@@ -119,5 +119,29 @@ func (d *httpDecodePlan) lower() {
 	helper := ir.NewFunc(pos, pos, types.NewPkg("net/http", "http").Lookup("privateJSONText"), types.NewSignature(nil, nil, []*types.Field{field(text)}))
 	c.Args = append(c.Args, typecheck.Call(pos, helper.Nname, nil, false))
 	sig := types.NewSignature(nil, []*types.Field{field(c.Args[0].Type()), field(c.Args[1].Type()), field(text)}, []*types.Field{field(c.Type())})
-	c.Fun = ir.NewFunc(pos, pos, pkg.Lookup("httpDecode"), sig).Nname
+	name := "httpDecode"
+	if buildcfg.Experiment.HybridGC {
+		// Pass the original io.Reader, preserving argument evaluation.
+		// The slot supplies both the decoder and its typed destination.
+		c.Args[0] = d.ctor.Args[0]
+		name = "httpDecodeSlot"
+		sig = addHTTPJSONCache(c)
+	}
+	c.Fun = ir.NewFunc(pos, pos, pkg.Lookup(name), sig).Nname
+}
+
+// Pass a typed slot handle explicitly. Avoid any new implicit runtime
+// roots or untyped pointers into Go objects. A direct call outside a
+// certified server dispatch receives nil and keeps the ordinary lifetime.
+func addHTTPJSONCache(c *ir.CallExpr) *types.Type {
+	pos := c.Pos()
+	field := func(t *types.Type) *types.Field { return types.NewField(pos, nil, t) }
+	result := field(types.NewPtr(types.Types[types.TINTER]))
+	helper := ir.NewFunc(pos, pos, types.NewPkg("net/http", "http").Lookup("privateJSONCache"), types.NewSignature(nil, nil, []*types.Field{result}))
+	c.Args = append(c.Args, typecheck.Call(pos, helper.Nname, nil, false))
+	params := make([]*types.Field, len(c.Args))
+	for i, arg := range c.Args {
+		params[i] = field(arg.Type())
+	}
+	return types.NewSignature(nil, params, []*types.Field{field(c.Type())})
 }
