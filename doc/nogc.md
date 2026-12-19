@@ -347,6 +347,17 @@ client transports remain outside the audited subset.
 
 ## HTTP request storage and third-party workloads
 
+**Connection turnover still grows memory.** With 100,000 TCP connections
+serving one million GETs, reusing cleared HTTP/1 request storage between
+clients reduced median final RSS from 432.32 to 81.28 MiB. Stock Go used
+13.28 MiB. The same updated binary used 7.22 MiB with 16 fixed connections.
+See the [turnover audit](nogc-audit.md#http-connection-turnover) and
+[raw samples](nogc-churn.csv) for the workload and throughput tradeoffs.
+
+![RSS during one million GETs on 100,000 connections](nogc-churn.svg)
+
+### Earlier persistent connection comparison
+
 **HTTP/1 input and log reuse reduced median final RSS to
 7.26 MiB in http-echo.** Across four uninterrupted million-request runs,
 all four million replies matched the stock reference and the server
@@ -361,7 +372,7 @@ allocations remain. Keep a memory budget and a finite process lifetime.
 | Private requests | 156,693.0 | 297.78 | 159.49 |
 | Private strings and logging | 158,051.0 | 289.06 | 7.26 |
 
-The [new comparison](nogc-audit.md#million-request-comparison-with-string-and-log-reuse)
+The [persistent comparison](nogc-audit.md#million-request-comparison-with-string-and-log-reuse)
 uses four runs per executable in rotating order. The graph shows the
 first matching trial per build. Every point on a line comes from the
 same server process.
@@ -441,7 +452,7 @@ moves byte buffers from one producer to one to four cooperative workers
 running the same consumer on a single thread.
 The [worker echo server](nogc-audit.md#cooperative-network-io-on-linuxamd64)
 now parks individual handlers on epoll and closes their connections on
-return. In processheap, the next HTTP tests should vary request paths,
-headers, connection lifetimes and handler eligibility under sustained
-load. Track the cost of detached input buffers and unproven requests
-before considering a long-lived service.
+return. In processheap, measure connection objects, descriptors and
+cancellation contexts separately before attempting any further reuse.
+Vary headers and handler eligibility under sustained load to measure
+the cost of detached input buffers and unproven requests.

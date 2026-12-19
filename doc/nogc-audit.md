@@ -835,7 +835,7 @@ CGO_ENABLED=0 GOEXPERIMENT=processheap bin/go test -tags=httpownershiptest \
 ### Ownership regression checks
 
 Run `sh src/cmd/compile/internal/test/testdata/nogc/httpownership.sh`
-from GOROOT. The [nine tests](../src/net/http/requestslots_linux_amd64_test.go)
+from GOROOT. The [original nine tests](../src/net/http/requestslots_linux_amd64_test.go)
 cover retained maps, slices, URL pointers and field addresses, an external
 cache, a channel, an unknown interface, an asynchronous reader, an
 escaped writer map, and 128 further requests on the same connection.
@@ -969,6 +969,114 @@ safe for indefinitely running services. Connection churn, retained
 strings, other handlers, larger inputs and fallback paths can still
 grow the process-lifetime heap.
 
+### HTTP connection turnover
+
+Changing clients exposed a growth pattern hidden by the persistent
+connection benchmark. At one million requests over 100,000 TCP
+connections, median final RSS fell from 432.32 to 81.28 MiB, down
+81.20%. Stock Go used 13.28 MiB. **The process heap still grows with
+connection count.** The previous 7.26 MiB result applies to 16
+persistent connections.
+
+![One million GETs with 100,000 TCP connections](nogc-churn.svg)
+
+The [server change](https://github.com/neevets/go-nogc/commit/4104da2c669adc7e45037b84348f92b46b629139)
+lets a Server cache up to 64 idle request slots. Active keep-alive
+requests continue to use connection-local storage. The cache lock
+protects removal and return. A full cache discards the extra reference.
+In processheap, discarded heap objects stay allocated. The limit applies
+only to idle slots, not to the total memory used by a server.
+
+- The parser consumes the reuse permission before reading any input.
+  Only a proven handler followed by response completion can renew it.
+  The plain TCP path requires the default context chain, no connection
+  hooks and an eligible bodyless GET or HEAD.
+- At connection teardown the server requires a reset slot and no current
+  response. Both maps and the typed fields have been cleared. It drops
+  the method reference and scrubs the private input, timestamp and log
+  arrays before publishing the slot. The next client gets exclusive
+  use. A handler allowed to retain strings still detaches the input
+  buffer before dispatch.
+- The tests cover idle EOF and explicit Connection close. Unknown
+  handlers, unfinished requests, panic during dispatch and hijack cannot
+  authorize reuse. Connection objects, descriptors and cancellation
+  contexts keep their ordinary lifetimes. The connection reader creates
+  its condition variable only if an abort needs to wait for a read.
+
+The [raw samples](nogc-churn.csv) cover 27 release runs and one separate
+diagnostic. Each release row below shows independent column medians
+over three runs. All 18,900,000 release responses matched the reference
+wire images for their path, including Date and header order. The graph
+uses the first rotate trial per build. Each process ran uninterrupted.
+The server, load generator and separate stock Go reference used the
+same Linux/amd64 host with GOMAXPROCS=8. All servers used the unmodified
+http-echo revision above. The previous binary rebuilt from
+[74703f61](https://github.com/neevets/go-nogc/commit/74703f61f55e6a6a0498b1c6a7cc63566d7230bf)
+matched the prior release byte for byte.
+
+| Workload | Build | Requests/s | p50 µs | p99 µs | p99.9 µs | Halfway KiB | Final KiB | GC traces |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| rotate | Go 1.27.5 | 140,232 | 87.420 | 546.594 | 1,251.937 | 13,340 | 13,600 | 1,012 |
+| rotate | Previous | 136,500 | 95.216 | 449.491 | 1,307.495 | 225,280 | 442,692 | 0 |
+| rotate | Handoff | 147,052 | 92.008 | 356.747 | 1,013.451 | 45,620 | 83,232 | 0 |
+| keep | Go 1.27.5 | 157,004 | 83.209 | 403.141 | 1,354.880 | 13,496 | 13,572 | 862 |
+| keep | Previous | 168,182 | 86.303 | 262.857 | 723.083 | 7,404 | 7,440 | 0 |
+| keep | Handoff | 161,548 | 89.558 | 274.886 | 707.559 | 7,376 | 7,396 | 0 |
+| single | Go 1.27.5 | 17,658 | 263.903 | 6,477.289 | 12,058.027 | 13,236 | 13,260 | 140 |
+| single | Previous | 19,157 | 276.137 | 6,478.983 | 11,657.465 | 163,848 | 319,564 | 0 |
+| single | Handoff | 15,068 | 236.197 | 6,181.168 | 11,414.032 | 45,928 | 83,512 | 0 |
+
+- **rotate** ran one million GETs with 16 clients alternating between
+  / and /health. Each client renewed its TCP connection every ten
+  requests. Throughput rose 7.73% over the previous median. Across the
+  last 50,000 new connections the median RSS growth was about 769 bytes
+  per connection.
+- **keep** repeated the original one million GETs on 16 fixed connections,
+  one route per client. Median throughput fell 3.94% against the previous
+  build. Median final RSS was 7.22 MiB.
+- **single** alternated routes with a new connection per GET for 100,000
+  requests. Final RSS fell 73.87% from 312.07 to 81.55 MiB. Median
+  throughput fell 21.34%. The updated server ranged from 10,350 to
+  70,346 requests/s. All three builds ran substantially faster in trial
+  three. Connection setup and any dial retries are included after the
+  initial 16 connections. These data cannot isolate a throughput change
+  in the server from loopback and client effects.
+
+A separate rotate run with processheapstats matched all 1,000,000
+responses. It counted 999,979 reuses, including 99,979 cross-connection
+handoffs, 21 cold slots, zero dispatch fallbacks and NumGC zero.
+HeapAlloc grew from 37,375,080 to 73,801,624 bytes in the last half.
+The final cumulative allocation count was 1,502,201. A sampled allocation
+profile on a separate 100,000-request rotate run put Server.newConn,
+net.newFD, socket address conversions and context allocation among
+the remaining costs. This profile used a temporary instrumentation
+overlay. The release runs had no overlay.
+
+### Release checks without collection
+
+The three upstream transport tests below register runtime.AddCleanup
+callbacks and force runtime.GC. In processheap, GC returns immediately.
+The tests still fail or time out even when the network resources are
+closed. They remain in the denominator. The separate
+[transport test](../src/net/http/requestslots_transport_linux_amd64_test.go)
+checks explicit close calls, the pending cancellation map, host
+connection counters and wait queues after 32 broken POSTs and 64
+concurrent POSTs with MaxConnsPerHost set to one. This check cannot
+prove object unreachability.
+
+The [handoff tests](../src/net/http/requestslots_linux_amd64_test.go)
+verify the idle bound, buffer scrubbing, single ownership and saved
+headers across clients. Eight concurrent clients half-close 128 TCP
+connections and verify their individual responses. The four additions
+passed 25 repetitions under processheap and 20 under the ordinary race
+runtime. The full short race run passed all 637 active top-level tests,
+including 13 ownership tests, with eight skips.
+
+```sh
+CGO_ENABLED=1 GOEXPERIMENT= bin/go test -race -short -count=1 -timeout=150s \
+    -tags=httpownershiptest -gcflags='net/http=-d=httpownership=1' net/http
+```
+
 ### Repeat the workload
 
 Run on Linux/amd64 with procfs, an ordinary bootstrap of this fork,
@@ -1007,13 +1115,27 @@ for run in 1 2 3; do
     "$out/load" -match -clients=4 -server "$out/route"
 done
 "$out/load" -match -clients=4 -server "$out/route-stats"
-# "arena" is the current string and log build in this example.
+# "arena" is the current processheap release, including cross-connection reuse.
 for run in 1 2 3 4; do
     "$out/load" -reference "$out/stock" -server "$out/stock" -n=1000000
     "$out/load" -reference "$out/stock" -server "$out/arena" -n=1000000
 done
 "$out/load" -reference "$out/stock" -server "$out/stats" -n=1000000
 "$out/load" -reference "$out/stock" -server "$out/arena" -n=3000000
+```
+
+To repeat the turnover tests, set PREVIOUS to the release built at
+74703f61. Use the same binaries and directories as above. The CSV
+records the actual execution order, including the diagnostic between
+the first and second keep and single rounds.
+
+```sh
+for bin in "$out/stock" "$PREVIOUS" "$out/arena"; do
+    "$out/load" -reference "$out/stock" -server "$bin" -n=1000000 -reconnect=10 -alternate
+    "$out/load" -reference "$out/stock" -server "$bin" -n=1000000
+    "$out/load" -reference "$out/stock" -server "$bin" -n=100000 -reconnect=1 -alternate
+done
+"$out/load" -reference "$out/stock" -server "$out/stats" -n=1000000 -reconnect=10 -alternate
 ```
 
 For the intermediate controls, bootstrap the linked revisions in

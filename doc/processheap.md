@@ -17,8 +17,10 @@ The [HTTP/1.x request arena](nogc.md#http-request-storage-and-third-party-worklo
 also reuses parsed requests, private strings and simple log arguments.
 In the [million-request comparison](nogc-audit.md#million-request-comparison-with-string-and-log-reuse)
 http-echo reached a median final RSS of 7.26 MiB on two fixed routes.
-The diagnostic run still accumulated heap objects. Other handlers,
-connection churn and unproven lifetimes can consume unbounded memory.
+The [turnover test](nogc-audit.md#http-connection-turnover) used
+100,000 TCP connections for the same request count. Reusing up to 64
+idle request slots per server reduced final RSS from 432.32 to 81.28 MiB.
+Connection churn and unproven lifetimes can still consume unbounded memory.
 
 ## Choose a target
 
