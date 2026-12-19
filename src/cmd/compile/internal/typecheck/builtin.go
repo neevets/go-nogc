@@ -274,10 +274,11 @@ var runtimeDecls = [...]struct {
 	{"nogcClose", funcTag, 9},
 	{"nogcStop", funcTag, 9},
 	{"nogcServe", funcTag, 185},
+	{"nogcByteString", funcTag, 186},
 }
 
 func runtimeTypes() []*types.Type {
-	var typs [186]*types.Type
+	var typs [187]*types.Type
 	typs[0] = types.ByteType
 	typs[1] = types.NewPtr(typs[0])
 	typs[2] = types.Types[types.TANY]
@@ -464,6 +465,7 @@ func runtimeTypes() []*types.Type {
 	typs[183] = newSig(nil, params(typs[6]))
 	typs[184] = newSig(nil, params(typs[42]))
 	typs[185] = newSig(params(typs[13], typs[13], typs[13], typs[13], typs[9]), params(typs[13]))
+	typs[186] = newSig(params(typs[1], typs[13], typs[168]), params(typs[30]))
 	return typs[:]
 }
 

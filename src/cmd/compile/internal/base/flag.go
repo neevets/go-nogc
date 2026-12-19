@@ -241,6 +241,13 @@ func ParseFlags() {
 		}
 		Debug.ConcurrentOk = false
 	}
+	// ProcessHeap has no collector to recover transient heap buffers.
+	// Keep escaping objects on its normal heap. Eligible local scratch
+	// sites use the existing atomic pool and the Linux mapping cache.
+	if buildcfg.Experiment.ProcessHeap && !Flag.Std && !Flag.Race && !Flag.ASan && !Flag.MSan {
+		Debug.NoGCStack, Debug.NoGCRegion = 1, 2
+		Debug.ConcurrentOk = false
+	}
 	Ctxt.Std = Flag.Std
 
 	// Three inputs govern loop iteration variable rewriting, hash, experiment, flag.

@@ -14,7 +14,7 @@ import (
 
 // byteRegionTokens is scoped to Walk. Each site gets its own stack token
 // even when two makes have identical lengths and element types.
-var byteRegionTokens map[*ir.MakeExpr]*ir.Name
+var byteRegionTokens map[ir.Node]*ir.Name
 
 // For a single, non-repeating site without user defers we can register
 // cleanup in the slow branch. Never defer once per loop iteration.
@@ -32,7 +32,7 @@ func planByteRegions(fn *ir.Func) {
 	if buildcfg.Experiment.NoGC && base.Debug.NoGCStrict == 2 && base.Debug.NoGCRegion == 2 {
 		collections = planCollections(fn)
 	}
-	var sites []*ir.MakeExpr
+	var sites, snapshots []ir.Node
 	var appends []*ir.CallExpr
 	lazy := true
 	skip := ir.Any(fn, func(n ir.Node) bool {
@@ -45,6 +45,13 @@ func planByteRegions(fn *ir.Func) {
 			call := n.(*ir.CallExpr)
 			if call.AppendNoAlias && call.Type().Elem().IsKind(types.TUINT8) {
 				appends = append(appends, call)
+			}
+		case ir.OBYTES2STR:
+			// A conversion must snapshot its input even when the result
+			// never escapes. Never turn this into a writable alias.
+			if base.Debug.NoGCRegion == 2 && (buildcfg.Experiment.ProcessHeap || buildcfg.Experiment.NoGC) &&
+				n.Esc() == ir.EscNone && len(snapshots) < 4 {
+				snapshots = append(snapshots, n)
 			}
 		case ir.OMAKEMAP:
 			m := n.(*ir.MakeExpr)
@@ -60,6 +67,11 @@ func planByteRegions(fn *ir.Func) {
 		}
 		return false
 	})
+	// Reserve the limited token budget for existing slice sites first.
+	if len(sites) < 4 && len(snapshots) > 0 {
+		sites = append(sites, snapshots[:min(4-len(sites), len(snapshots))]...)
+		lazy = false
+	}
 	if skip || len(sites) == 0 {
 		return
 	}
@@ -71,7 +83,7 @@ func planByteRegions(fn *ir.Func) {
 
 	// If there are user defers, register cleanup first. A defer installed before
 	// a make may read the buffer via a closure, even during unwinding.
-	byteRegionTokens = make(map[*ir.MakeExpr]*ir.Name, len(sites))
+	byteRegionTokens = make(map[ir.Node]*ir.Name, len(sites))
 	var prefix ir.Nodes
 	tokenType := types.Types[types.TINT]
 	release := "nogcRegionRelease"
@@ -82,7 +94,8 @@ func planByteRegions(fn *ir.Func) {
 	for _, site := range sites {
 		token := typecheck.TempAt(fn.Pos(), fn, tokenType)
 		byteRegionTokens[site] = token
-		if c := collections[site]; c != nil {
+		m, _ := site.(*ir.MakeExpr)
+		if c := collections[m]; c != nil {
 			if site.Op() == ir.OMAKEMAP {
 				c.lowerMap(fn, token)
 			}

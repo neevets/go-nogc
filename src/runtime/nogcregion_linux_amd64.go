@@ -163,3 +163,16 @@ func nogcRegionReleaseOS(state *[3]int) {
 		nogcCounts.unmaps++
 	}
 }
+
+// nogcByteString copies into a separate loan owned by the conversion
+// site. Escape analysis guarantees that the returned string dies before
+// the site's next execution or the containing function's cleanup.
+func nogcByteString(src *byte, length int, state *[3]int) string {
+	if length == 0 {
+		return ""
+	}
+	dst := nogcRegionSliceOS(length, length, state)
+	memmove(dst, unsafe.Pointer(src), uintptr(length))
+	s := stringStruct{str: dst, len: length}
+	return *(*string)(unsafe.Pointer(&s))
+}

@@ -246,6 +246,11 @@ func dataWord(conv *ir.ConvExpr, init *ir.Nodes) ir.Node {
 
 // walkBytesRunesToString walks an OBYTES2STR or ORUNES2STR node.
 func walkBytesRunesToString(n *ir.ConvExpr, init *ir.Nodes) ir.Node {
+	if token := byteRegionTokens[n]; token != nil && n.Op() == ir.OBYTES2STR {
+		n.X = cheapExpr(n.X, init)
+		ptr, length := backingArrayPtrLen(n.X)
+		return mkcall("nogcByteString", n.Type(), init, ptr, length, typecheck.NodAddr(token))
+	}
 	a := typecheck.NodNil()
 	if n.Esc() == ir.EscNone {
 		// Create temporary buffer for string on stack.

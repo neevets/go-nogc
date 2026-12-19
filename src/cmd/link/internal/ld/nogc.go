@@ -121,7 +121,7 @@ func standaloneText(name string) bool {
 		"runtime.panicshift", "runtime.panicdivide", "runtime.panicoverflow",
 		"runtime.nogcFinish", "runtime.nogcInstallSignals", "runtime.nogcFault",
 		"runtime.sigreturn__sigaction",
-		"runtime.nogcRegionAcquire", "runtime.nogcRegionStatic", "runtime.nogcRegionSliceOS",
+		"runtime.nogcByteString", "runtime.nogcRegionAcquire", "runtime.nogcRegionStatic", "runtime.nogcRegionSliceOS",
 		"runtime.nogcServe", "runtime.nogcNetStop", "runtime.nogcNetWorker", "runtime.nogcNetDispatch",
 		"runtime.nogcReceive", "runtime.nogcReply", "runtime.nogcSocketIO",
 		"runtime.nogcLaunch", "runtime.nogcSwitch", "runtime.nogcResume", "runtime.nogcRunWorker",
