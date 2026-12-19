@@ -74,6 +74,13 @@ GOGC=1 GOMEMLIMIT=2MiB GODEBUG=gctrace=1 timeout 30 "$tmp/http" >"$tmp/result" 2
 test ! -s "$tmp/trace" || { cat "$tmp/trace" >&2; exit 1; }
 grep -E '^net/http requests=1000 gc=0 forced=0 heap=[0-9]+$' "$tmp/result"
 
+# Verify actual loans, spill paths, escaping aliases and header snapshots.
+# Keep the instrumented build separate from throughput measurements.
+"$go" build -tags=processheapstats -o "$tmp/arena" "$dir/requestarena/main.go"
+timeout 40 "$tmp/arena" >"$tmp/status" 2>"$tmp/stats" || { cat "$tmp/stats" >&2; exit 1; }
+grep -Fx 'retention=ok requests=10000 gc=0' "$tmp/status"
+grep -E '^processheap requests=10000 snapshots=10000 loans=20000 spills=10000 mallocs=[0-9]+ heap=[0-9]+ gc=0$' "$tmp/stats"
+
 # Optionally stage a usable GOROOT without any wrapper or host tool
 # fallback. The second compiler builds the remaining commands. Keep
 # generated headers and the standard library with the matching tools.

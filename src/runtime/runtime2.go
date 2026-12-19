@@ -579,6 +579,8 @@ type g struct {
 	// Per-G tracer state.
 	trace gTraceState
 
+	requestArena processHeapArena
+
 	// Per-G GC state
 
 	// gcAssistBytes is this G's GC assist credit in terms of

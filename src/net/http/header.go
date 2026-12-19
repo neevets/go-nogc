@@ -102,7 +102,11 @@ func (h Header) Clone() Header {
 		nv += len(vv)
 	}
 	sv := make([]string, nv) // shared backing array for headers' values
-	h2 := make(Header, len(h))
+	return h.cloneInto(make(Header, len(h)), sv)
+}
+
+// cloneInto needs an empty destination and space for all values.
+func (h Header) cloneInto(h2 Header, sv []string) Header {
 	for k, vv := range h {
 		if vv == nil {
 			// Preserve nil values. ReverseProxy distinguishes
@@ -161,6 +165,14 @@ var headerSorterPool = sync.Pool{
 	New: func() any { return new(headerSorter) },
 }
 
+func (s *headerSorter) release() {
+	if useRequestArena {
+		// Do not retain references into a reusable snapshot.
+		clear(s.kvs)
+	}
+	headerSorterPool.Put(s)
+}
+
 // sortedKeyValues returns h's keys sorted in the returned kvs
 // slice. The headerSorter used to sort is also returned, for possible
 // return to headerSorterCache.
@@ -207,7 +219,7 @@ func (h Header) writeSubset(w io.Writer, exclude map[string]bool, trace *httptra
 			v = textproto.TrimString(v)
 			for _, s := range []string{kv.key, ": ", v, "\r\n"} {
 				if _, err := ws.WriteString(s); err != nil {
-					headerSorterPool.Put(sorter)
+					sorter.release()
 					return err
 				}
 			}
@@ -220,7 +232,7 @@ func (h Header) writeSubset(w io.Writer, exclude map[string]bool, trace *httptra
 			formattedVals = nil
 		}
 	}
-	headerSorterPool.Put(sorter)
+	sorter.release()
 	return nil
 }
 

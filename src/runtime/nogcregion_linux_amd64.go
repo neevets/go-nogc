@@ -59,6 +59,7 @@ func nogcMappingSize(capacity int) (uintptr, int) {
 
 // state is a compiler-generated, zeroed stack array. Word 0 is the
 // static slot token. Words 1 and 2 hold an OS mapping's base and size.
+// A negative word 2 denotes a suballocation of the current HTTP arena.
 // Only one representation can be active. A site may run again in a loop
 // after the previous slice has died.
 func nogcRegionSliceOS(length, capacity int, state *[3]int) unsafe.Pointer {
@@ -74,6 +75,21 @@ func nogcRegionSliceOS(length, capacity int, state *[3]int) unsafe.Pointer {
 		return unsafe.Pointer(&zerobase)
 	}
 
+	if goexperiment.ProcessHeap {
+		if state[2] < 0 {
+			if capacity <= -state[2] {
+				p := unsafe.Pointer(uintptr(state[1]))
+				memclrNoHeapPointers(p, uintptr(capacity))
+				return p
+			}
+			nogcRegionReleaseOS(state)
+		}
+		if state[0] == 0 && state[2] == 0 {
+			if p := getg().requestArena.borrow(capacity, state); p != nil {
+				return p
+			}
+		}
+	}
 	if state[2] != 0 {
 		if capacity <= state[2] {
 			p := unsafe.Pointer(uintptr(state[1]))
@@ -134,6 +150,11 @@ func nogcRegionSliceOS(length, capacity int, state *[3]int) unsafe.Pointer {
 }
 
 func nogcRegionReleaseOS(state *[3]int) {
+	if goexperiment.ProcessHeap && state[2] < 0 {
+		getg().requestArena.drop()
+		state[1], state[2] = 0, 0
+		return
+	}
 	if state[2] == 0 {
 		if nogcStatsEnabled && state[0] != 0 {
 			nogcCounts.releases++

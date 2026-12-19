@@ -425,6 +425,7 @@ func (cw *chunkWriter) close() {
 
 // A response represents the server side of an HTTP response.
 type response struct {
+	arena            requestArena
 	conn             *conn
 	req              *Request           // request for this response
 	reqBody          *body              // nil when NoBody
@@ -1142,7 +1143,7 @@ func (w *response) Header() Header {
 		// Accessing the header between logically writing it
 		// and physically writing it means we need to allocate
 		// a clone to snapshot the logically written state.
-		w.cw.header = w.handlerHeader.Clone()
+		w.cw.header = w.arena.snapshot(w.handlerHeader)
 	}
 	w.calledHeader = true
 	return w.handlerHeader
@@ -1235,7 +1236,7 @@ func (w *response) WriteHeader(code int) {
 	w.status = code
 
 	if w.calledHeader && w.cw.header == nil {
-		w.cw.header = w.handlerHeader.Clone()
+		w.cw.header = w.arena.snapshot(w.handlerHeader)
 	}
 
 	if cl := w.handlerHeader.get("Content-Length"); cl != "" {
@@ -2074,6 +2075,15 @@ func (c *conn) serve(ctx context.Context) {
 	}
 
 	// HTTP/1.x from here on.
+	if useRequestArena {
+		// Panic, Goexit and hijack bypass finishRequest. All handler
+		// defers have finished before we enter this cleanup.
+		defer func() {
+			if w := c.curReq.Load(); w != nil {
+				w.arena.end(w)
+			}
+		}()
+	}
 
 	for {
 		w, err := c.readRequest(ctx)
@@ -2157,6 +2167,9 @@ func (c *conn) serve(ctx context.Context) {
 		// in parallel even if their responses need to be serialized.
 		// But we're not going to implement HTTP pipelining because it
 		// was never deployed in the wild and the answer is HTTP/2.
+		if useRequestArena {
+			w.arena.begin()
+		}
 		inFlightResponse = w
 		serverHandler{c.server}.ServeHTTP(w, w.req)
 		inFlightResponse = nil
@@ -2166,6 +2179,9 @@ func (c *conn) serve(ctx context.Context) {
 			return
 		}
 		w.finishRequest()
+		if useRequestArena {
+			w.arena.end(w)
+		}
 		c.rwc.SetWriteDeadline(time.Time{})
 		if !w.shouldReuseConnection() {
 			if w.requestBodyLimitHit.Load() || w.closedRequestBodyEarly() {
