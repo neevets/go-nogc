@@ -347,12 +347,28 @@ client transports remain outside the audited subset.
 
 ## HTTP request storage and third-party workloads
 
-**Private HTTP/1 storage cut final RSS by 91.95% in http-echo.
-Memory still grew with traffic.** After one million requests, the new
-processheap server held 159.34 MiB, down from 1,978.42 MiB with the
-earlier arena. The last 100,000 requests added 15.17 MiB. All one
-million replies matched stock Go byte for byte and the server recorded
-zero collections. Use a memory budget and a finite process lifetime.
+**HTTP/1 input and log reuse reduced median final RSS to
+7.26 MiB in http-echo.** Across four uninterrupted million-request runs,
+all four million replies matched the stock reference and the server
+recorded zero collections. The previous roughly 160 bytes of RSS growth
+per request disappeared on these two fixed routes. Small residual heap
+allocations remain. Keep a memory budget and a finite process lifetime.
+
+| Build at one million requests | Median requests/s | Median p99 µs | Median final RSS MiB |
+| --- | ---: | ---: | ---: |
+| Go 1.27.5 | 153,804.0 | 434.85 | 13.41 |
+| Earlier request arena | 161,738.0 | 326.57 | 1,979.10 |
+| Private requests | 156,693.0 | 297.78 | 159.49 |
+| Private strings and logging | 158,051.0 | 289.06 | 7.26 |
+
+The [new comparison](nogc-audit.md#million-request-comparison-with-string-and-log-reuse)
+uses four runs per executable in rotating order. The graph shows the
+first matching trial per build. Every point on a line comes from the
+same server process.
+
+![RSS during one million requests, before and after string and log reuse](nogc-rss.svg)
+
+### Earlier short runs
 
 The [load driver](../misc/nogc/load/main.go) measured one request and
 reply at a time per connection on Linux/amd64. Each result below is the
@@ -372,12 +388,9 @@ and [raw samples](nogc-load.csv).
 | http-echo, processheap with private requests | 16 | 158,719 | 89.362 | 283.453 | 771.560 | 22.54 MiB | 0 |
 | routefilter using tidwall/match, strict nogc | 4 | 123,330 | 28.162 | 93.690 | 251.210 | 236 KiB | 0 |
 
-The first four HTTP rows are historical. The replay and private request
-rows use fresh runs on the same host. The short trials measure loopback
-traffic and include both client and server overhead. The routefilter
-protocol, payloads and concurrency differ from HTTP.
-
-![RSS over one million requests with the original arena, private storage and stock Go](nogc-rss.svg)
+These short trials predate the string and log changes. They include
+both client and server overhead. The routefilter protocol, payloads and
+concurrency differ from HTTP.
 
 ### Which storage can be reused
 
@@ -401,15 +414,20 @@ protocol, payloads and concurrency differ from HTTP.
   and small value slices on the same keep-alive connection. The server
   checks the exact HandlerFunc after route selection. Unknown calls,
   retained maps, slices or pointers, asynchronous uses and unproven
-  middleware keep process-lifetime storage. Strings retain independent
-  backing. HTTP/2 stays on its existing path.
-- In a separate instrumented run, 16 connections reused storage
+  middleware keep process-lifetime storage. HTTP/2 stays on its existing
+  path.
+- A second proof allows input bytes to be reused in a 1 KiB buffer.
+  The server detaches the buffer before invoking a handler that could
+  retain a string. Direct scalar formatting can use stack boxes, a
+  64-byte timestamp and a 512-byte file log buffer. The
+  [lifetime rules](nogc-audit.md#reusing-http-input-strings-and-logging-arguments)
+  describe the fallback paths.
+- In the instrumented run, 16 connections reused typed and input storage
   999,984 times across 1,000,000 private completions. All used private
-  header snapshots. There were zero byte loans. Average heap allocations
-  fell from about 23 per request in the earlier run to about
-  9.0. The reduction in RSS does not establish a 90% recycling
-  rate for allocations. The [retention tests](../src/net/http/requestslots_linux_amd64_test.go)
-  check that aliased data survives later requests.
+  header snapshots. There were zero general byte loans. The runtime
+  reported 1,991 cumulative heap allocations including startup, down
+  from 9,001,937. The [retention tests](../src/net/http/requestslots_linux_amd64_test.go)
+  check that saved data survives changes in subsequent requests.
 
 ## Next milestone
 
@@ -423,9 +441,7 @@ moves byte buffers from one producer to one to four cooperative workers
 running the same consumer on a single thread.
 The [worker echo server](nogc-audit.md#cooperative-network-io-on-linuxamd64)
 now parks individual handlers on epoll and closes their connections on
-return. In processheap, the http-echo server still grows by about
-160 resident bytes per additional request after the first 100,000.
-The next targets are the logging adapter and immutable request-line
-and header strings. Any reuse must preserve strings saved by user code.
-Keep the million-request comparison and retained-alias tests as release
-checks before recommending long-lived services.
+return. In processheap, the next HTTP tests should vary request paths,
+headers, connection lifetimes and handler eligibility under sustained
+load. Track the cost of detached input buffers and unproven requests
+before considering a long-lived service.

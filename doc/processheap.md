@@ -14,10 +14,11 @@ limit here. Apply an external memory budget and reduce build parallelism
 for large packages. Allocation failure can terminate a command.
 
 The [HTTP/1.x request arena](nogc.md#http-request-storage-and-third-party-workloads)
-also reuses parsed requests and small header maps for proven handlers.
-In the [million-request run](nogc-audit.md#http1-request-ownership),
-http-echo ended at 159.34 MiB, down from 1.93 GiB. Memory kept growing.
-The final 100,000 requests added 15.17 MiB.
+also reuses parsed requests, private strings and simple log arguments.
+In the [million-request comparison](nogc-audit.md#million-request-comparison-with-string-and-log-reuse)
+http-echo reached a median final RSS of 7.26 MiB on two fixed routes.
+The diagnostic run still accumulated heap objects. Other handlers,
+connection churn and unproven lifetimes can consume unbounded memory.
 
 ## Choose a target
 

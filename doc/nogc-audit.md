@@ -739,7 +739,7 @@ The runtime checks the actual function entry and its compiler flag.
 The object writer separates certified and uncertified copies of inlined
 closures even when their machine code is identical. Their captured
 handlers may differ. The processheap tool version includes
-`httpownership=1` for cache separation on this release branch. The
+`httpownership=2` for cache separation on this release branch. The
 ordinary release tool ID is unchanged.
 
 The [HTTP/1 server](../src/net/http/requestslots_linux_amd64.go) uses
@@ -769,17 +769,85 @@ completion and clearing curReq authorizes a reset. Panic, Goexit,
 hijack and excess response keys cannot authorize reuse. HTTP/2 keeps its
 existing path.
 
+### Reusing HTTP input strings and logging arguments
+
+The [second proof](../src/cmd/compile/internal/escape/httplog.go)
+checks each use of the string fields separately from ownership of the
+request and maps. All resolved callees must qualify. A string field or
+accessor result can be consumed directly by a supported print. Storing
+it in a global, passing it to unknown code, taking an untracked local
+alias or using a format outside the subset prevents input reuse. Some
+inlined accessors also lose this proof. The object writer distinguishes
+the three closure classes even when their machine instructions match.
+
+The first request uses ordinary immutable strings. After a successful
+proof, the next parse can copy the line, uncommon header names and values
+into a private 1 KiB buffer. The parser still validates input and reuses
+interned names. Overflow uses independent strings. The parser advances a
+slice passed by value. Passing its address across the package boundary
+in an earlier prototype cost one 24-byte allocation per request.
+
+Routing can switch to a different handler on the very next request.
+If its string proof fails, the server detaches the entire input buffer
+before calling the handler. Published strings keep their bytes. The
+typed slot remains eligible for reuse only if the original object proof
+holds. Unproven objects still lose the whole slot. This means that
+alternating between proven and retaining handlers can allocate new
+buffers. No string refers directly to the network reader's mutable buffer.
+
+For certified handlers the compiler recognizes direct Fprintf calls
+with constant formats, exact scalar types and up to 16 compiler-created
+variadic operands. Supported conversions are %s and %v for strings,
+%d and %v for int and %v for time.Duration. Flags, width, indexing,
+escaped percent signs, custom formatters and explicit argument slices
+use ordinary fmt. Primitive Fprintln operands can use stack boxes with
+the original printer. The logging adapter can move to the stack only
+after checking its methods and verifying that a downstream adapter
+cannot retain it.
+
+The [private formatter](../src/net/http/requestlog_linux_amd64.go)
+writes a complete line once. Only a concrete `*os.File` can borrow the
+512-byte output buffer. Other writers get independent output. One
+immediately consumed Time.Format can use 64 bytes of timestamp storage
+per request. Extra timestamps use Time.Format and larger output grows
+normally. The lazy buffers live outside the fields reset at completion.
+The server clears both maps and zeros the transient fields once. It
+preserves the map handles and skips a redundant response initialization.
+
+### CPU and reset measurements
+
+In a separate million-request CPU profile before the reset change,
+requestSlots.finish accounted for 0.45% of cumulative samples, including
+map clearing. Syscall6 and futex accounted for 29.49% and 19.55% flat.
+This does not establish a cause for the earlier 7.92% throughput loss.
+
+A single-CPU microbenchmark populated one incoming and two outgoing map
+entries before each reset. Seven 250 ms samples gave medians of 50.32 ns
+for the whole-slot assignment and 47.88 ns for the grouped fields.
+Both paths measured zero allocations. The old reset was supplied by a
+temporary test overlay. The new benchmark can be repeated from GOROOT.
+
+```sh
+CGO_ENABLED=0 GOEXPERIMENT=processheap bin/go test -tags=httpownershiptest \
+    -run='^$' -bench='^BenchmarkHTTPPrivateReset$' -cpu=1 -count=7 -benchtime=250ms net/http
+```
+
 ### Ownership regression checks
 
 Run `sh src/cmd/compile/internal/test/testdata/nogc/httpownership.sh`
-from GOROOT. The [four tests](../src/net/http/requestslots_linux_amd64_test.go)
+from GOROOT. The [nine tests](../src/net/http/requestslots_linux_amd64_test.go)
 cover retained maps, slices, URL pointers and field addresses, an external
 cache, a channel, an unknown interface, an asynchronous reader, an
 escaped writer map, and 128 further requests on the same connection.
 They also cover pipelined disconnect cancellation, repeated and excess
 Set calls, unrelated maps, panic cleanup and closures with different
 captured handlers. Reuse and fallback counters ensure that disabling the
-optimization cannot silently pass these tests.
+optimization cannot silently pass these tests. The string tests switch
+from a proven route to a global store, then check the saved URL, host,
+method, protocol, request URI and header strings over 128 changing
+requests. They exercise oversized and duplicate headers, unsupported
+formats, a writer retaining its input, and file log equality with fmt
+including a 700-byte path and two timestamps.
 
 The script runs each case five times in processheap and five times under
 the race detector. The latter uses ordinary Go with the same compiler
@@ -788,7 +856,7 @@ proof and typed slot code enabled by the httpownershiptest tag and
 The processheap linker requires an internal link without cgo. This leaves
 the processheap allocator itself outside race instrumentation.
 
-### Million-request comparison with private storage
+### Earlier million-request comparison with private storage
 
 Linux/amd64, AMD EPYC 9V45, GOMAXPROCS=8, CGO_ENABLED=0. The fork was
 bootstrapped from a source archive with an empty build cache. A separate
@@ -805,8 +873,7 @@ Go 1.27.5 process, including Date and header order. Each measured server
 received one million requests. No normalization or handler changes were
 used. Three independent runs per build rotated the execution order.
 The [CSV](nogc-load.csv) keeps all trials and eleven RSS samples per
-process. The [graph](nogc-rss.svg) uses the historical arena row and the
-first new private and stock runs so every curve follows one real PID.
+process. The earlier private run remains in the CSV as processheap-owned, extra.
 
 | Target | Requests | Exact replies | Ops/s | p50 µs | p99 µs | p99.9 µs | Start RSS KiB | End RSS KiB | GC traces |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -850,6 +917,58 @@ bytes were 42.46% in the deferred access log, 19.62% in readMIMEHeaderInto,
 Storage for independent strings and escaped formatting arguments still
 accumulates. The profile and counter builds are excluded from timings.
 
+### Million-request comparison with string and log reuse
+
+The [updated implementation](https://github.com/neevets/go-nogc/commit/e0cd1cdf708a49a49c634758ce3d399bfc479931)
+was built from a clean bootstrap on Linux/amd64, AMD EPYC 9V45, with
+GOMAXPROCS=8 and CGO_ENABLED=0. All four executables used the same
+unmodified http-echo revision above. The previous private-request build
+was [87b14f4d](https://github.com/neevets/go-nogc/commit/87b14f4d3055dad8283354e9c73e15c444fda859).
+The first three controls were replayed from the earlier builds.
+
+Each row reports per-column medians across four runs of 1,000,000
+requests. For four observations this averages the middle two. Each
+server ran uninterrupted on 16 persistent connections, half to / and
+half to /health. Every one of the 16 million measured replies matched
+the raw reference set for its path, including Date and header order.
+The [CSV](nogc-load.csv) records each trial as text1 through text4.
+The [plot](nogc-rss.svg) uses text1 from each displayed build, so each
+line represents one process. Times are end-to-end loopback latencies.
+
+| Build | Requests/s | p50 µs | p99 µs | p99.9 µs | Start KiB | Halfway KiB | Final KiB | GC traces |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Go 1.27.5 | 153,804.0 | 83.2280 | 434.8480 | 2,075.7035 | 6,418 | 13,552 | 13,728 | 862.5 |
+| Earlier request arena | 161,738.0 | 80.6575 | 326.5690 | 1,660.9255 | 6,216 | 1,017,388 | 2,026,594 | 0.0 |
+| Private requests | 156,693.0 | 89.1280 | 297.7760 | 1,621.9175 | 6,200 | 85,310 | 163,316 | 0.0 |
+| Private strings and logging | 158,051.0 | 88.8920 | 289.0575 | 1,261.2955 | 6,302 | 7,388 | 7,438 | 0.0 |
+
+Final median RSS fell 95.45% against the private-request replay.
+The four changes over the final 500,000 requests were
++24, +68, +32, +48 KiB. Median throughput changed by
++0.87% against private requests, -2.28% against the earlier
+arena and +2.76% against stock. Trial order was balanced, but the
+client, server and reference shared one host. The timings do not prove
+a general speedup.
+
+An additional release process served 3,000,000 exact replies without
+a restart or collection trace. RSS measured 7,412 KiB after 300,000,
+7,420 KiB after 1,500,000 and 7,444 KiB at completion. The previous
+roughly 160 resident bytes per request did not persist on this workload.
+RSS measurements still show small changes. Sampling at batch boundaries
+cannot establish a hard bound or exclude peaks.
+
+A separate processheapstats build served 1,000,000 matching replies.
+It reported 999,984 typed reuses and 999,984 input-buffer uses after 16
+cold requests, zero dispatch fallbacks, 1,000,000 snapshots and zero
+loans from the general byte arena. NumGC was zero. Cumulative Mallocs
+were 1,991, down from 9,001,937 in the earlier diagnostic.
+HeapAlloc ended at 705,288 bytes. The last half still added
+89 allocations and 10,080 heap bytes. Counts include runtime activity.
+A flat-looking curve on two fixed routes does not make processheap
+safe for indefinitely running services. Connection churn, retained
+strings, other handlers, larger inputs and fallback paths can still
+grow the process-lifetime heap.
+
 ### Repeat the workload
 
 Run on Linux/amd64 with procfs, an ordinary bootstrap of this fork,
@@ -888,20 +1007,29 @@ for run in 1 2 3; do
     "$out/load" -match -clients=4 -server "$out/route"
 done
 "$out/load" -match -clients=4 -server "$out/route-stats"
-# Keep each measured process running across all ten batches.
-for run in 1 2 3; do
+# "arena" is the current string and log build in this example.
+for run in 1 2 3 4; do
     "$out/load" -reference "$out/stock" -server "$out/stock" -n=1000000
     "$out/load" -reference "$out/stock" -server "$out/arena" -n=1000000
 done
 "$out/load" -reference "$out/stock" -server "$out/stats" -n=1000000
+"$out/load" -reference "$out/stock" -server "$out/arena" -n=3000000
 ```
 
 For the intermediate controls, bootstrap the linked revisions in
 separate trees and use their bin/go in the processheap build command.
 Use a separate empty build cache for each toolchain. Allow more than
-2 GiB free RAM for a replay of the earlier arena. Rotate the million-run
-order across arena/private/stock, private/stock/arena and stock/arena/private.
-Use the same stock reference throughout.
+2 GiB free RAM for a replay of the earlier arena. For the full comparison,
+replace the four-run loop with four sequences, using the same stock
+reference for every measured server. Here A is stock, B is the earlier
+arena, C is private requests and D is private strings and logging.
+
+| Trial | First | Second | Third | Fourth |
+| --- | --- | --- | --- | --- |
+| text1 | A | B | D | C |
+| text2 | B | C | A | D |
+| text3 | C | D | B | A |
+| text4 | D | A | C | B |
 
 ### Go regression checks
 
@@ -913,7 +1041,7 @@ Use the same stock reference throughout.
 
 After the ownership changes the net/http rows were rerun, including the
 separate timeout below. The broader package and recipe rows are historical.
-The new checks also passed net/url and net/textproto in both standard
+The new checks also passed fmt, net/url and net/textproto in both standard
 and processheap builds, runtime.TestSizeof in both, the compiler IR and
 base packages, the linker, internal/abi, cmd/internal/obj and objabi,
 and the selected nogc, escape, makeslice and append testdir cases.
