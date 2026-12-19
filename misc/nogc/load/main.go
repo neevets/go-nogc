@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Command load checks a local http-echo or routefilter executable.
+// Command load checks a local http-echo, api or routefilter executable.
 // Build this driver with ordinary Go. The measured process is never
 // restarted and the reference traffic is sent to a different process.
 package main
@@ -26,8 +26,10 @@ import (
 )
 
 var (
+	api       = flag.String("api", "", "exercise the JSON fixture: allowed, denied, mixed or post")
+	accessLog = flag.String("accesslog", "", "create and verify a new http-echo access log file")
 	server    = flag.String("server", "", "executable under test")
-	reference = flag.String("reference", "", "ordinary http-echo reference executable")
+	reference = flag.String("reference", "", "ordinary Go reference executable")
 	match     = flag.Bool("match", false, "test routefilter instead of http-echo")
 	clients   = flag.Int("clients", 16, "concurrent clients")
 	reconnect = flag.Int("reconnect", 0, "renew HTTP connections after this many requests per client, 0 keeps them open")
@@ -55,7 +57,7 @@ func (p *process) stop() {
 	p.trace.Close()
 }
 
-func start(exe string) *process {
+func start(exe string, stdout *os.File) *process {
 	p := new(process)
 	var args []string
 	if !*match {
@@ -63,7 +65,10 @@ func start(exe string) *process {
 		check(err)
 		p.addr = l.Addr().String()
 		check(l.Close())
-		args = []string{"-listen=" + p.addr, "-text=go-nogc"}
+		args = []string{"-listen=" + p.addr}
+		if *api == "" {
+			args = append(args, "-text=go-nogc")
+		}
 	}
 	p.cmd = exec.Command(exe, args...)
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
@@ -73,6 +78,9 @@ func start(exe string) *process {
 	p.trace = f
 	check(os.Remove(f.Name()))
 	p.cmd.Stderr = f
+	if stdout != nil {
+		p.cmd.Stdout = stdout
+	}
 	check(p.cmd.Start())
 	if *match {
 		defer func() {
@@ -123,7 +131,7 @@ func (p *process) finish() {
 	err := p.cmd.Wait()
 	timer.Stop()
 	// Upstream http-echo deliberately calls os.Exit(2) after SIGTERM.
-	if *match {
+	if *match || *api != "" {
 		check(err)
 	} else if p.cmd.ProcessState.ExitCode() != 2 {
 		panic(fmt.Sprintf("unexpected http-echo exit: %v", p.cmd.ProcessState))
@@ -132,7 +140,11 @@ func (p *process) finish() {
 	check(err)
 	trace, err := io.ReadAll(p.trace)
 	check(err)
-	if !*match && !bytes.Contains(trace, []byte("received interrupt")) {
+	marker := "received interrupt"
+	if *api != "" {
+		marker = "shutdown complete"
+	}
+	if !*match && !bytes.Contains(trace, []byte(marker)) {
 		panic(string(trace))
 	}
 	fmt.Printf("gc_traces=%d exit=%d\n", len(regexp.MustCompile("(?m)^gc [0-9]+ @").FindAll(trace, -1)), p.cmd.ProcessState.ExitCode())
@@ -163,9 +175,78 @@ func dial(p *process) *conn {
 var topics = []string{"events/client1/priority/7", "events/a/archive/2026/12", "metrics/cpu", "events/π/priority/ñ", "events/abc/priority/10", "events/" + strings.Repeat("x", 1024) + "/archive/data"}
 var answers = []string{"P\n", "A\n", "-\n", "P\n", "-\n", "A\n"}
 
-func requests() [][]byte {
+// Each case has an independent expected response. Also compare the entire
+// reply, including the Date header, with the ordinary Go server.
+type apiCase struct{ req, status, body string }
+
+func apiCases(mode string) []apiCase {
+	var cases []apiCase
+	for i, id := range []string{"1", "two", "item-003", "four", "55", "six", "seven", "last"} {
+		tag := "tag-" + id
+		if i%3 == 0 {
+			tag += "<&>"
+		}
+		// Keep the oracle independent of encoding/json in the measured build.
+		escaped := strings.ReplaceAll(tag, "<&>", `\u003c\u0026\u003e`)
+		method, auth, body := "GET", "Authorization: Bearer fixture\r\n", ""
+		status := "200 OK"
+		reply := `{"id":"` + id + `","tag":"` + escaped + `","active":true}`
+		switch mode {
+		case "allowed":
+		case "mixed", "denied":
+			if mode == "denied" || i%2 == 1 {
+				if i%4 < 2 {
+					auth = ""
+				} else {
+					auth = "Authorization: Bearer wrong\r\n"
+				}
+				status, reply = "401 Unauthorized", `{"error":"unauthorized"}`
+			}
+		case "post":
+			method = "POST"
+			body = `{"tag":"` + tag + `","active":true}`
+			auth += "Content-Type: application/json\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\n"
+		default:
+			panic("unknown -api mode")
+		}
+		req := method + " /v1/items/" + id + " HTTP/1.1\r\nHost: localhost\r\n" + auth + "X-Tag: " + tag + "\r\n\r\n" + body
+		cases = append(cases, apiCase{req, "HTTP/1.1 " + status + "\r\n", "\r\n\r\n" + reply + "\n"})
+	}
+	return cases
+}
+
+// Only the root route of http-echo emits an access record.
+func verifyLog(f *os.File, want int) {
+	_, err := f.Seek(0, 0)
+	check(err)
+	record := regexp.MustCompile(`^([0-9/]+ [0-9:]+) localhost 127\.0\.0\.1:[0-9]+ "GET / HTTP/1\.1" 200 8 "nogc-load" (\S+)$`)
+	scan := bufio.NewScanner(f)
+	n := 0
+	for scan.Scan() {
+		parts := record.FindSubmatch(scan.Bytes())
+		if parts == nil {
+			panic("unexpected access log: " + scan.Text())
+		}
+		_, err := time.Parse("2006/01/02 15:04:05", string(parts[1]))
+		check(err)
+		_, err = time.ParseDuration(string(parts[2]))
+		check(err)
+		n++
+	}
+	check(scan.Err())
+	if n != want {
+		panic(fmt.Sprintf("got %d access records, expected %d", n, want))
+	}
+	fmt.Printf("access_records=%d\n", n)
+}
+
+func requests(cases []apiCase) [][]byte {
 	var req [][]byte
-	if *match {
+	if len(cases) > 0 {
+		for _, c := range cases {
+			req = append(req, []byte(c.req))
+		}
+	} else if *match {
 		for _, s := range topics {
 			req = append(req, []byte(s+"\n"))
 		}
@@ -234,7 +315,24 @@ func main() {
 	if *reconnect < 0 || *match && (*reconnect != 0 || *alternate) {
 		panic("reconnect must be nonnegative and HTTP options require http-echo")
 	}
-	req := requests()
+	var cases []apiCase
+	if *api != "" {
+		if *match || *alternate {
+			panic("-api rotates requests automatically and requires HTTP")
+		}
+		cases = apiCases(*api)
+	}
+	var logFile *os.File
+	if *accessLog != "" {
+		if *match || *api != "" {
+			panic("-accesslog requires http-echo")
+		}
+		var err error
+		logFile, err = os.OpenFile(*accessLog, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		check(err)
+		defer logFile.Close()
+	}
+	req := requests(cases)
 	valid := make(map[response]bool)
 	stop, done := make(chan struct{}), make(chan struct{})
 	if *match {
@@ -243,7 +341,7 @@ func main() {
 		}
 		close(done)
 	} else {
-		ref := start(*reference)
+		ref := start(*reference, nil)
 		defer ref.stop()
 		c := dial(ref)
 		defer c.Close()
@@ -253,7 +351,12 @@ func main() {
 		sample := func() {
 			for i, r := range req {
 				wire := c.exchange(r)
-				if !strings.HasPrefix(wire, "HTTP/1.1 200 OK\r\n") || !strings.HasSuffix(wire, bodies[i]) {
+				if len(cases) > 0 {
+					v := cases[i]
+					if !strings.HasPrefix(wire, v.status) || !strings.HasSuffix(wire, v.body) || !strings.Contains(wire, "\r\nContent-Type: application/json\r\n") {
+						panic(wire)
+					}
+				} else if !strings.HasPrefix(wire, "HTTP/1.1 200 OK\r\n") || !strings.HasSuffix(wire, bodies[i]) {
 					panic(wire)
 				}
 				valid[response{i, wire}] = true
@@ -275,7 +378,7 @@ func main() {
 			}
 		}()
 	}
-	p := start(*server)
+	p := start(*server, logFile)
 	defer p.stop()
 	workers := make([]*conn, *clients)
 	seen := make([]map[response]int, *clients)
@@ -295,7 +398,7 @@ func main() {
 				for j := round*batch + i; j < (round+1)*batch; j += len(workers) {
 					seq := j / len(workers)
 					k := j % len(req)
-					if *alternate {
+					if *alternate || len(cases) > 0 {
 						k = (i + seq) % len(req)
 					}
 					t := time.Now()
@@ -320,15 +423,21 @@ func main() {
 		check(c.Close())
 	}
 	p.finish()
-	ok := 0
+	ok, root := 0, 0
 	for _, m := range seen {
 		for key, n := range m {
 			if valid[key] {
 				ok += n
+				if key.index == 0 {
+					root += n
+				}
 			} else {
 				fmt.Printf("unmatched count=%d request=%d raw=%q\n", n, key.index, key.wire)
 			}
 		}
+	}
+	if logFile != nil {
+		verifyLog(logFile, root)
 	}
 	if *reconnect > 0 {
 		perClient := 1 + (*count / *clients - 1) / *reconnect
