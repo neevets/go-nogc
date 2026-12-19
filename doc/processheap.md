@@ -13,6 +13,11 @@ resources explicitly. Neither GOGC nor GOMEMLIMIT provides a safety
 limit here. Apply an external memory budget and reduce build parallelism
 for large packages. Allocation failure can terminate a command.
 
+The [HTTP/1.x request arena](nogc.md#http-request-storage-and-third-party-workloads)
+helps with proven byte temporaries and private header snapshots.
+The [million-request run](nogc-audit.md#third-party-load-audit) still
+grew to 1.93 GiB. Heap retention continues after response flush.
+
 ## Choose a target
 
 | Target | Scheduler and imports | Heap lifetime |

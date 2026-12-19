@@ -3,8 +3,9 @@
 `GOEXPERIMENT=nogc` builds the [packet probe](../src/cmd/compile/internal/test/testdata/nogc/packet/main.go)
 as a static executable with one thread, a fixed 1 MiB stack and no Go
 collector code. The program still uses a small part of the Go runtime.
-The supported input is a single `main` package with static initialization
-and [reviewed library operations](#reviewed-standard-library-operations).
+The supported input is a `main` package plus checked pure Go application
+dependencies with static initialization and
+[reviewed library operations](#reviewed-standard-library-operations).
 Ordinary builds and `GOEXPERIMENT=none` retain the GC.
 The [processheap experiment](processheap.md) has a separate runtime
 contract and is excluded from the standalone audit.
@@ -68,7 +69,8 @@ limit via `ulimit -v`, Python 3.8+, loopback TCP and unstripped Go executables.
    owners. The three four-entry mapping caches retain at most 784 KiB.
    Larger mappings go straight to `munmap`. Mapping failure is fatal.
 4. **Control flow and pointers.** The compiler disables open-coded
-   defers and the SSA write-barrier pass only for this target. It keeps
+   defers for this target. Both experiments disable the SSA write-barrier
+   pass. The compiler keeps
    escape analysis and stack maps. A [compiler check](../src/cmd/compile/internal/walk/nogctarget.go)
    requires a static function or closure for each stack defer. The
    [defer runner](../src/runtime/panic.go) removes a record before calling
@@ -246,26 +248,33 @@ Admission is per object, even for calls that would be inlined away.
 | `encoding/binary` | `BigEndian` and `LittleEndian` with `Uint16/32/64` and `PutUint16/32/64` | Reflection, interfaces and appending writes |
 | `net/http` | `StatusText` and constants | `ListenAndServe`, clients and transports |
 | `math` | `Abs`, `Float64bits`, `Float64frombits`, `Signbit`, `IsInf`, `IsNaN` | Functions using CPU dispatch state |
-| `unicode/utf8` | `RuneStart`, `RuneLen`, `ValidRune` | Decoding with lookup tables |
+| `unicode/utf8` | `RuneStart`, `RuneLen`, `ValidRune`, `DecodeRune`, `DecodeLastRune`, both string decoders and `EncodeRune` | `AppendRune` |
 | `strconv` | `FormatBool`, which returns one of two constant strings | Allocating integer formats and parsing error paths |
 
 Constants from these packages are also accepted. Prefix and suffix cuts
 return views of the input. They confer no extra lifetime on its storage.
 
-1. The [importer](../src/cmd/compile/internal/noder/import.go) admits only
-   these seven paths and the nogcio wrappers for the standalone Linux main package. The
+1. The [importer](../src/cmd/compile/internal/noder/import.go) admits
+   these seven paths, the nogcio wrappers and application dependencies
+   with a dotted domain followed by a slash. Each application dependency
+   must pass the same strict checks as main. The
    [object check](../src/cmd/compile/internal/noder/nogc.go) uses resolved
    types before inlining, so aliases and dot imports cannot bypass the
    [shared list](../src/cmd/internal/objabi/nogc.go). Blank imports fail.
 2. These operations need no dynamic initialization or mutable state.
    The [init task builder](../src/cmd/compile/internal/pkginit/init.go)
-   omits only main's dependency edges to the reviewed packages. Their
+   omits only application edges to the reviewed standard packages. Their
    full init graphs are not run. This deliberately limits the standalone
    language subset. User initialization tasks remain visible and are
    rejected by the linker. Ordinary builds keep the full init graph.
 3. The linker checks the remaining text, indirect calls and named writable
-   package data. Only the two zero-sized byte-order markers are permitted
-   as variables from the seven packages. Read-only compiler metadata can be
+   package data. The only approved standard variables are the two
+   zero-sized byte-order markers and the static UTF-8 decoder tables
+   `first` and `acceptRanges` of 256 and 32 bytes respectively.
+   The audit builds a nested application dependency and rejects
+   transitively imported fmt, unsafe, strings.NewReplacer and dynamic
+   initialization. Reachable application assembly remains forbidden.
+   Read-only compiler metadata can be
    deduplicated across packages. The call graph and generated code must
    be re-audited when updating the Go sources.
 
@@ -542,7 +551,7 @@ worker trampoline and checked handler.
 
 ## Limits and next checks
 
-This prototype excludes other imports, dynamic initialization, cgo, general goroutines,
+The standalone target excludes other imports, dynamic initialization, cgo, general goroutines,
 arbitrary assembly, instrumentation and unaudited indirect calls. Even
 valid import-free Go can need an unreviewed helper and fail to link.
 Fatal hardware faults, allocation failure and stack overflow exit without
@@ -584,3 +593,226 @@ uses GNU binutils to check the PE32+ console header, imports, and identical
 symbol table and disassembly for collector and heap paths. The verified
 release was 12,800 bytes. Wine was unavailable on the Linux build host,
 so native Windows console behavior remains unverified.
+
+## Third-party load audit
+
+The [results and RSS plot](nogc.md#http-request-storage-and-third-party-workloads)
+cover two different servers. The strict target runs an application
+that imports [tidwall/match v1.2.0](https://github.com/tidwall/match/tree/afc69bce52e08c02e78156a7697bd808fc868ec5).
+The HTTP target runs the upstream [hashicorp/http-echo command](https://github.com/hashicorp/http-echo/tree/767bbd9c3d1905acb04891d5c5e208de17b34a71)
+unchanged. Strict compilation of http-echo still fails on the fmt
+import in version/version.go. All HTTP measurements of the fork use
+the process-lifetime heap and the regular Go scheduler.
+
+### Measurements
+
+Linux/amd64, AMD EPYC 9V45, GOMAXPROCS=8, CGO_ENABLED=0. The ordinary
+HTTP control used a separate toolchain built from the unmodified
+[go1.27.5 tag](https://github.com/golang/go/commit/f5502b774a978526436e7e00b1ddcdd37467d183).
+The three processheap builds used the
+[original branch](https://github.com/neevets/go-nogc/commit/73f868b4eafc3f6765e7d7619541e818aef62c31),
+[local recycling](https://github.com/neevets/go-nogc/commit/3f1c42f590298d9d0b861f58528d39f51b9ce47b)
+and the [request arena](https://github.com/neevets/go-nogc/commit/8fc36fd48146c1d56f6c05cfe177bd0ab65291ec).
+
+| Target | Operations per run | Exact replies per run | Ops/s | p50 µs | p99 µs | p99.9 µs | Start RSS KiB | End RSS KiB | GC cycles |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Stock HTTP | 100,000 | 100,000 | 135,267 | 94.220 | 498.287 | 1,381.651 | 6,384 | 13,524 | 84 |
+| Original processheap | 100,000 | 100,000 | 158,477 | 86.129 | 307.208 | 897.423 | 7,016 | 254,456 | 0 |
+| Local recycling | 100,000 | 100,000 | 152,925 | 85.056 | 312.831 | 695.893 | 6,492 | 253,948 | 0 |
+| Request arena | 100,000 | 100,000 | 167,288 | 80.340 | 293.648 | 788.265 | 6,172 | 209,768 | 0 |
+| Strict routefilter | 100,000 | 100,000 | 123,330 | 28.162 | 93.690 | 251.210 | 220 | 236 | 0 |
+| Request arena, extended | 1,000,000 | 1,000,000 | 165,966 | 80.961 | 309.221 | 734.991 | 6,120 | 2,025,904 | 0 |
+
+All 100,000-operation rows use the median of three fresh processes
+per column. The extended row is a single uninterrupted process.
+The [CSV](nogc-load.csv) includes each trial, all eleven RSS samples
+per server and separate diagnostics. No statistical confidence interval
+is implied. Throughput on stock Go varied from 130,697 to 164,983
+requests/s. The load generator and reference shared the same host.
+
+The [driver](../misc/nogc/load/main.go) opens all connections first.
+Each client writes one request, reads the entire reply and then sends
+the next request. The clock includes loopback I/O and client parsing.
+Nearest-rank percentiles start just before writing and end after reading
+the reply. Throughput includes client bookkeeping but excludes startup,
+shutdown and reading /proc/PID/smaps_rollup at ten equal batch boundaries.
+These are samples of server RSS, not a continuous peak measurement.
+
+- **HTTP** used 16 persistent connections, half GET / and half GET /health.
+  The handlers set app headers and the root handler still formats its
+  access log. Stdout goes to the null device. A separate stock server
+  answers the same two requests before, during and after the run. The
+  driver samples both paths every 5 ms, counts exact byte strings for
+  each path and requires every measured reply to be in the corresponding
+  reference set. This checks status, header order, Date, CRLF, length and
+  payload without normalization. It checks equality against a set of
+  stock responses, with no one-to-one pairing of timestamps. Upstream
+  http-echo exits with status 2 after its normal SIGTERM shutdown.
+- **Routefilter** used four persistent TCP clients and four cooperative
+  workers. The [server](../misc/nogc/routefilter/main.go) applies
+  MatchLimit to two wildcard patterns. Six inputs cover priorities,
+  archive paths, misses, Unicode and a long topic. The expected two-byte
+  replies are fixed independently in the driver. This measures a full
+  TCP exchange rather than the isolated cost of a match.
+- **Collection** used GODEBUG=gctrace=1 with GOGC=100 and GOMEMLIMIT=off
+  in each server. A diagnostic processheap build also reported zero
+  NumGC. The unstripped processheap executable retained mallocgc and
+  initProcessHeap. There were no collector start, mark worker, sweep
+  or gcWriteBarrier entry points in the checked set. The standalone
+  executable has no collector to trace. Both nm and objdump of its
+  unstripped build passed the forbidden symbol checks. Its text included
+  github.com/tidwall/match.match and runtime.nogcByteString.
+
+### Independent rebuild
+
+A bootstrap from a fresh source archive reproduced the release
+executables byte for byte. The original local module archive used
+for the timing runs lacked a workflow file. The pinned go.sum uses
+the complete upstream tag, including that file. After verifying the
+complete module, the strict executable's text and disassembly were
+identical to the timed code. A fresh run using the complete module
+returned 100,000 correct replies and ended at 236 KiB RSS.
+A separate replay of the commands below also matched all one million
+HTTP responses with zero collection traces and ended at 2,026,540 KiB
+RSS. These verification runs are excluded from the three-run medians.
+
+### Balances and limits
+
+| Separate diagnostic workload | Measured result |
+| --- | --- |
+| 100,000 strict topics | 100,008 slot acquisitions and releases, 3 mappings and unmaps, 1,312,768 peak bytes on loan, live=0 cached=0 |
+| 100,000 HTTP responses | 100,000 private snapshots, 0 byte loans, 0 spills, 2,300,497 cumulative heap allocations, 193,429,368 bytes HeapAlloc, NumGC=0 |
+| 10,000 synthetic HTTP requests | 10,000 snapshots, 20,000 byte loans, 10,000 oversized spills, retained data intact, NumGC=0 |
+
+The [runtime arena](../src/runtime/requestarena_linux_amd64.go) opens
+on the serving goroutine before ServeHTTP and closes after finishRequest.
+A connection defer covers panic, Goexit and hijack. The runtime refuses
+to release a region that still has live tokens. Each negative size in
+the third token word denotes an arena view. Each site releases its view
+after user defers. The backing allocation returns to the ordinary
+region pool or mapping cache once, at request end. The
+[private header copy](../src/net/http/requestarena_linux_amd64.go)
+uses typed storage. The sorter drops aliases before pooling and the
+response detaches the copy before the pool can reissue it.
+
+The [ownership check](../src/cmd/compile/internal/test/testdata/nogc/requestarena/main.go)
+verifies copies after mutation, zeroing, oversize allocations, concurrent
+handlers and requests, headers, slices and strings retained globally or
+through a channel. It also checks user defers on three exceptional exits
+after the accounting checkpoint. The compiler does not attempt to reclaim
+arbitrary maps, interface values or references passed to unknown code.
+
+**The RSS plateau check failed.** The extra million-request process
+rose from 209,656 KiB at 100,000 to 1,017,320 KiB at 500,000 and
+2,025,904 KiB at 1,000,000. The last 100,000 alone added 201,628 KiB.
+The gain comes from reusing private header copies. There is no evidence
+of 90% general recycling. A separate profiling build added an allocation
+profile at shutdown through a temporary source overlay. It used a
+16 KiB sampling rate and was excluded from the timing tables. Flat
+allocation estimates included 24.00% in net/textproto.readMIMEHeader,
+20.27% in MIMEHeader.Set, 16.49% in net/http.readRequestLimit and
+16.00% in conn.readRequest. A handler can retain the parsed request or
+the map returned by Header. Reusing these objects on return without
+proving their lifetime would invalidate ordinary Go programs.
+
+### Repeat the workload
+
+Run on Linux/amd64 with procfs, an ordinary bootstrap of this fork,
+a stock Go 1.27.5 installation in STOCK, and a clean checkout of
+http-echo at the pinned revision in ECHO. Both environment variables
+must be absolute directories. The routefilter module needs its pinned
+dependency in the module cache or access to a Go module proxy.
+
+```sh
+set -eu
+export CGO_ENABLED=0 GOMAXPROCS=8 GOTOOLCHAIN=local GOEXPERIMENT= GOFLAGS=
+root=$PWD
+out=$(mktemp -d)
+test "$(git -C "$ECHO" rev-parse HEAD)" = 767bbd9c3d1905acb04891d5c5e208de17b34a71
+test -z "$(git -C "$ECHO" status --porcelain)"
+bin/go build -o "$out/load" misc/nogc/load/main.go
+(
+    cd "$ECHO"
+    "$STOCK/bin/go" build -mod=readonly -trimpath -ldflags="-s -w" -o "$out/stock" .
+    export GOEXPERIMENT=processheap
+    "$root/bin/go" build -mod=readonly -trimpath -ldflags="-s -w" -o "$out/arena" .
+    "$root/bin/go" build -mod=readonly -trimpath -tags=processheapstats -o "$out/stats" .
+)
+(
+    cd misc/nogc/routefilter
+    export GOEXPERIMENT=nogc
+    "$root/bin/go" mod download
+    "$root/bin/go" mod verify
+    "$root/bin/go" build -mod=readonly -buildvcs=false -trimpath -ldflags="-s -w -buildid= -X=main.limit=4" -o "$out/route" .
+    "$root/bin/go" build -mod=readonly -buildvcs=false -trimpath -tags=nogcstats -ldflags="-X=main.limit=4" -o "$out/route-stats" .
+)
+for run in 1 2 3; do
+    "$out/load" -reference "$out/stock" -server "$out/stock"
+    "$out/load" -reference "$out/stock" -server "$out/arena"
+    "$out/load" -match -clients=4 -server "$out/route"
+done
+"$out/load" -match -clients=4 -server "$out/route-stats"
+"$out/load" -reference "$out/stock" -server "$out/stats"
+# Allow more than 2 GiB of free RAM for the server and driver.
+"$out/load" -reference "$out/stock" -server "$out/arena" -n=1000000
+```
+
+For the intermediate controls, bootstrap the linked revisions in
+separate trees and use their bin/go in the processheap build command.
+Use the same stock reference. The recorded runs rotated the order of the
+HTTP variants. Keep the 100,000-operation run size fixed for comparison.
+
+### Go regression checks
+
+| Selection | Regular fork | processheap | Strict nogc |
+| --- | ---: | ---: | ---: |
+| Top-level upstream run recipes | 144/144 | 136/144 | 23/144 |
+| Upstream net/http active top-level tests, short mode | 624/624 | 621/624 | Unsupported |
+| Additional std packages with tests, short mode | 162/165 | 153/165 | Unsupported |
+
+The [compatibility runner](../src/cmd/compile/internal/test/testdata/nogc/compatibility.sh)
+skipped one platform-specific program in all three modes. The HTTP
+suite skipped eight top-level tests. The additional processheap-only
+snapshot test passed and is excluded from the upstream denominator.
+TestTransportPersistConnLeakNeverIdle and
+TestTransportPersistConnContextLeakMaxConnsPerHost failed.
+TestTransportGCRequest timed out in a separate 10-second run.
+The [self-build check](../src/cmd/compile/internal/test/testdata/nogc/processheap.sh)
+rebuilt 230 packages and compared both compilers byte for byte.
+The standalone audit passed with --require-no-gc.
+
+The std run used 175 paths, including ten without tests. The same three
+packages failed in both modes with restricted sockets and network
+interfaces in the test environment. They were log/syslog, net and os.
+Additional processheap failures included memory exhaustion in encoding/gob,
+math/big and sync, collection-dependent tests in crypto/tls, io, reflect
+and time, a killed unique test process after failed canonicalization
+checks and a timeout in weak. The ordinary runtime suite passed after
+excluding TestUsingVDSO, whose strace helper was denied ptrace. The
+processheap runtime size assertion now includes the 56-byte per-G cost.
+This selection is not a percentage of the entire Go language.
+
+```sh
+set +e
+export CGO_ENABLED=0 GOMAXPROCS=4 GOTOOLCHAIN=local GOEXPERIMENT=
+dir=src/cmd/compile/internal/test/testdata/nogc
+sh "$dir/compatibility.sh"
+sh "$dir/processheap.sh"
+sh "$dir/audit.sh" --require-no-gc
+# Run failures independently so that a timeout does not hide later tests.
+bin/go test -count=1 -short -timeout=120s net/http
+GOEXPERIMENT=processheap bin/go test -count=1 -short -timeout=120s -skip='^TestTransportGCRequest$' net/http
+GOEXPERIMENT=processheap bin/go test -count=1 -short -timeout=10s -run='^TestTransportGCRequest$' net/http
+out=$(mktemp -d)
+bin/go list std | grep -Ev '(^internal/|/internal/|^vendor/|^runtime(/|$)|^unsafe$|^nogcio$|^net/http$|^cmd/)' >"$out/paths"
+cat > "$out/limit" <<'LIMIT'
+#!/bin/sh
+ulimit -v 2500000
+ulimit -t 45
+exec timeout -k 3 80 "$@"
+LIMIT
+chmod +x "$out/limit"
+for mode in '' processheap; do
+    GOEXPERIMENT="$mode" bin/go test -p=3 -count=1 -short -timeout=70s -exec="$out/limit" $(cat "$out/paths")
+done
+```
