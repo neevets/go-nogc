@@ -604,7 +604,7 @@ unchanged. Strict compilation of http-echo still fails on the fmt
 import in version/version.go. All HTTP measurements of the fork use
 the process-lifetime heap and the regular Go scheduler.
 
-### Measurements
+### Earlier measurements
 
 Linux/amd64, AMD EPYC 9V45, GOMAXPROCS=8, CGO_ENABLED=0. The ordinary
 HTTP control used a separate toolchain built from the unmodified
@@ -663,7 +663,7 @@ These are samples of server RSS, not a continuous peak measurement.
   unstripped build passed the forbidden symbol checks. Its text included
   github.com/tidwall/match.match and runtime.nogcByteString.
 
-### Independent rebuild
+### Independent rebuild of the earlier targets
 
 A bootstrap from a fresh source archive reproduced the release
 executables byte for byte. The original local module archive used
@@ -676,7 +676,7 @@ A separate replay of the commands below also matched all one million
 HTTP responses with zero collection traces and ended at 2,026,540 KiB
 RSS. These verification runs are excluded from the three-run medians.
 
-### Balances and limits
+### Earlier balances and limits
 
 | Separate diagnostic workload | Measured result |
 | --- | --- |
@@ -715,6 +715,141 @@ allocation estimates included 24.00% in net/textproto.readMIMEHeader,
 the map returned by Header. Reusing these objects on return without
 proving their lifetime would invalidate ordinary Go programs.
 
+### HTTP/1 request ownership
+
+The [compiler pass](../src/cmd/compile/internal/escape/httpownership.go)
+runs after escape analysis on Linux/amd64 processheap builds. A heap
+leak of the request pointer rules out reuse. A clean escape summary alone
+cannot prove that a slice loaded from a map dies with its owner. The
+pass checks uses of both arguments, including nonescaping closures, and
+follows direct calls and known sets of functions from the reassignment
+oracle. All destinations must be proven. Cycles, missing bodies, unknown
+interface calls on either root, goroutine launches, publication to a
+channel or cache, field addresses and exposed header slices fail closed.
+
+The recognized entry is a concrete HandlerFunc. The proof permits
+scalar fields, independent string values, string fields of URL, UserAgent,
+Header.Get, synchronous writes and a narrow logging adapter with one
+writer and integer counters. Header.Set on the writer and fmt printing
+to it have explicit rules. A new arbitrary middleware type needs its own
+proof. A retained string keeps its original backing store. Neither string
+bytes nor application objects are invalidated at handler return.
+
+The runtime checks the actual function entry and its compiler flag.
+The object writer separates certified and uncertified copies of inlined
+closures even when their machine code is identical. Their captured
+handlers may differ. The processheap tool version includes
+`httpownership=1` for cache separation on this release branch. The
+ordinary release tool ID is unchanged.
+
+The [HTTP/1 server](../src/net/http/requestslots_linux_amd64.go) uses
+one typed slot per eligible connection. It contains Request, URL,
+response, two maps, eight initial input values and eight output Set
+values. The ordinary parsers still enforce header limits and validation.
+Only the verified response map can draw Set values from the serving
+goroutine. An unrelated map, repeated input values beyond the first and
+excess output writes use ordinary storage. Each Set gets a fresh slice
+with capacity one, even for the same key. Pointer-bearing storage stays
+separate from the raw byte arena.
+
+A ServeMux needs the parsed URL to dispatch. The server parses into a
+valid heap slot, resolves the handler once and checks that exact target.
+For an unproven target the server drops its ownership before invoking
+user code. The heap slot can then live indefinitely. This speculative
+allocation may cost more than the original path for a mux with many
+unproven requests. The fallback is deliberate.
+
+Only bodyless GET and HEAD requests with at most eight input keys can
+qualify. On plain TCP with default context and connection hooks, the
+server may postpone creating a cancellation context and starting the
+disconnect reader. A proven handler cannot observe either. Other
+handlers get both before dispatch. The private Set binding is restored
+by defer. Only normal keep-alive completion after flush, pending read
+completion and clearing curReq authorizes a reset. Panic, Goexit,
+hijack and excess response keys cannot authorize reuse. HTTP/2 keeps its
+existing path.
+
+### Ownership regression checks
+
+Run `sh src/cmd/compile/internal/test/testdata/nogc/httpownership.sh`
+from GOROOT. The [four tests](../src/net/http/requestslots_linux_amd64_test.go)
+cover retained maps, slices, URL pointers and field addresses, an external
+cache, a channel, an unknown interface, an asynchronous reader, an
+escaped writer map, and 128 further requests on the same connection.
+They also cover pipelined disconnect cancellation, repeated and excess
+Set calls, unrelated maps, panic cleanup and closures with different
+captured handlers. Reuse and fallback counters ensure that disabling the
+optimization cannot silently pass these tests.
+
+The script runs each case five times in processheap and five times under
+the race detector. The latter uses ordinary Go with the same compiler
+proof and typed slot code enabled by the httpownershiptest tag and
+`-gcflags='net/http=-d=httpownership=1'`. The race runtime needs cgo.
+The processheap linker requires an internal link without cgo. This leaves
+the processheap allocator itself outside race instrumentation.
+
+### Million-request comparison with private storage
+
+Linux/amd64, AMD EPYC 9V45, GOMAXPROCS=8, CGO_ENABLED=0. The fork was
+bootstrapped from a source archive with an empty build cache. A separate
+fresh-cache build of stock http-echo was byte-identical to the earlier
+control. All timed binaries used the same unchanged http-echo revision.
+The earlier arena executable was replayed on the same host. The private
+build includes the [compiler proof](https://github.com/neevets/go-nogc/commit/e72bce092685515ec5b947b530b40e8b7998f90c)
+and [HTTP storage](https://github.com/neevets/go-nogc/commit/df4e05e3ec3cf9433120ac7dc2892b3619ec4239).
+
+Each million-request trial used one uninterrupted server process with
+16 persistent connections. The [driver](../misc/nogc/load/main.go)
+compared every raw reply with the per-path set sampled from a separate
+Go 1.27.5 process, including Date and header order. Each measured server
+received one million requests. No normalization or handler changes were
+used. Three independent runs per build rotated the execution order.
+The [CSV](nogc-load.csv) keeps all trials and eleven RSS samples per
+process. The [graph](nogc-rss.svg) uses the historical arena row and the
+first new private and stock runs so every curve follows one real PID.
+
+| Target | Requests | Exact replies | Ops/s | p50 µs | p99 µs | p99.9 µs | Start RSS KiB | End RSS KiB | GC traces |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Stock, short median | 100,000 | 100,000 | 146,688 | 88.641 | 500.094 | 1,275.391 | 6,492 | 13,232 | 83 |
+| Private, short median | 100,000 | 100,000 | 158,719 | 89.362 | 283.453 | 771.560 | 6,228 | 23,076 | 0 |
+| Stock, first long run | 1,000,000 | 1,000,000 | 140,355 | 88.457 | 500.080 | 1,774.122 | 6,468 | 13,916 | 859 |
+| Earlier arena, first replay | 1,000,000 | 1,000,000 | 143,855 | 92.177 | 355.942 | 1,036.757 | 6,096 | 2,026,748 | 0 |
+| Private, first long run | 1,000,000 | 1,000,000 | 137,090 | 100.229 | 356.446 | 1,519.130 | 6,212 | 163,160 | 0 |
+| Stock, long median | 1,000,000 | 1,000,000 | 140,355 | 88.082 | 500.080 | 1,774.122 | 6,484 | 13,916 | 859 |
+| Earlier arena, long median | 1,000,000 | 1,000,000 | 154,939 | 86.063 | 334.870 | 1,036.757 | 6,200 | 2,026,748 | 0 |
+| Private, long median | 1,000,000 | 1,000,000 | 142,669 | 97.175 | 346.641 | 1,519.130 | 6,232 | 163,160 | 0 |
+
+Medians are per column across three separate runs of the indicated
+length. Each long median includes the first run. Against the earlier
+arena replay the new long median lost 7.92% throughput and p99.9 rose
+46.53%. That percentile varied widely across trials. Against stock,
+the throughput difference was only +1.65%, inside the observed run-to-run
+spread. These measurements do not establish a general speed advantage.
+
+**RSS did not stabilize.** Final RSS dropped 91.95% from the historical
+2,025,904 KiB to 163,160 KiB. In that private process, RSS rose from
+22,908 KiB at 100,000 requests to 85,216 KiB at halfway. The last
+100,000 added 15,536 KiB. Growth after the first checkpoint averaged
+159.6 resident bytes per additional request. The stock process ended
+at 13,916 KiB after 859 collection traces. The private server still
+requires a bounded lifetime.
+
+A separate processheapstats run completed a million exact responses.
+It reported one million private completions and snapshots, 999,984
+reuses after 16 initial slots, zero dispatch fallbacks, zero raw byte
+loans, zero spills, 9,001,937 cumulative Mallocs, 152,694,864 bytes
+HeapAlloc and NumGC=0. At 100,000 requests it recorded 901,613 Mallocs
+versus 2,300,497 in the earlier instrumented run, a reduction of
+60.81%. Counters include startup. The RSS change does not measure
+the fraction of objects recycled.
+
+A separate 100,000-request profile used the same shutdown overlay and
+16 KiB sampling interval as before. Estimated flat shares of allocated
+bytes were 42.46% in the deferred access log, 19.62% in readMIMEHeaderInto,
+12.25% in Reader.ReadLine and 10.90% in the outer logging handler.
+Storage for independent strings and escaped formatting arguments still
+accumulates. The profile and counter builds are excluded from timings.
+
 ### Repeat the workload
 
 Run on Linux/amd64 with procfs, an ordinary bootstrap of this fork,
@@ -728,12 +863,13 @@ set -eu
 export CGO_ENABLED=0 GOMAXPROCS=8 GOTOOLCHAIN=local GOEXPERIMENT= GOFLAGS=
 root=$PWD
 out=$(mktemp -d)
+export GOCACHE="$out/cache"
 test "$(git -C "$ECHO" rev-parse HEAD)" = 767bbd9c3d1905acb04891d5c5e208de17b34a71
 test -z "$(git -C "$ECHO" status --porcelain)"
 bin/go build -o "$out/load" misc/nogc/load/main.go
 (
     cd "$ECHO"
-    "$STOCK/bin/go" build -mod=readonly -trimpath -ldflags="-s -w" -o "$out/stock" .
+    GOCACHE="$out/stock-cache" "$STOCK/bin/go" build -mod=readonly -trimpath -ldflags="-s -w" -o "$out/stock" .
     export GOEXPERIMENT=processheap
     "$root/bin/go" build -mod=readonly -trimpath -ldflags="-s -w" -o "$out/arena" .
     "$root/bin/go" build -mod=readonly -trimpath -tags=processheapstats -o "$out/stats" .
@@ -752,15 +888,20 @@ for run in 1 2 3; do
     "$out/load" -match -clients=4 -server "$out/route"
 done
 "$out/load" -match -clients=4 -server "$out/route-stats"
-"$out/load" -reference "$out/stock" -server "$out/stats"
-# Allow more than 2 GiB of free RAM for the server and driver.
-"$out/load" -reference "$out/stock" -server "$out/arena" -n=1000000
+# Keep each measured process running across all ten batches.
+for run in 1 2 3; do
+    "$out/load" -reference "$out/stock" -server "$out/stock" -n=1000000
+    "$out/load" -reference "$out/stock" -server "$out/arena" -n=1000000
+done
+"$out/load" -reference "$out/stock" -server "$out/stats" -n=1000000
 ```
 
 For the intermediate controls, bootstrap the linked revisions in
 separate trees and use their bin/go in the processheap build command.
-Use the same stock reference. The recorded runs rotated the order of the
-HTTP variants. Keep the 100,000-operation run size fixed for comparison.
+Use a separate empty build cache for each toolchain. Allow more than
+2 GiB free RAM for a replay of the earlier arena. Rotate the million-run
+order across arena/private/stock, private/stock/arena and stock/arena/private.
+Use the same stock reference throughout.
 
 ### Go regression checks
 
@@ -769,6 +910,13 @@ HTTP variants. Keep the 100,000-operation run size fixed for comparison.
 | Top-level upstream run recipes | 144/144 | 136/144 | 23/144 |
 | Upstream net/http active top-level tests, short mode | 624/624 | 621/624 | Unsupported |
 | Additional std packages with tests, short mode | 162/165 | 153/165 | Unsupported |
+
+After the ownership changes the net/http rows were rerun, including the
+separate timeout below. The broader package and recipe rows are historical.
+The new checks also passed net/url and net/textproto in both standard
+and processheap builds, runtime.TestSizeof in both, the compiler IR and
+base packages, the linker, internal/abi, cmd/internal/obj and objabi,
+and the selected nogc, escape, makeslice and append testdir cases.
 
 The [compatibility runner](../src/cmd/compile/internal/test/testdata/nogc/compatibility.sh)
 skipped one platform-specific program in all three modes. The HTTP

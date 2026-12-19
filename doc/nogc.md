@@ -347,10 +347,12 @@ client transports remain outside the audited subset.
 
 ## HTTP request storage and third-party workloads
 
-**The HTTP/1.x arena reduces memory growth. A persistent processheap
-server still runs out of memory.** After one million requests the same
-http-echo process held 1,978.42 MiB of resident memory. Every reply
-matched the stock server. There were zero collection cycles.
+**Private HTTP/1 storage cut final RSS by 91.95% in http-echo.
+Memory still grew with traffic.** After one million requests, the new
+processheap server held 159.34 MiB, down from 1,978.42 MiB with the
+earlier arena. The last 100,000 requests added 15.17 MiB. All one
+million replies matched stock Go byte for byte and the server recorded
+zero collections. Use a memory budget and a finite process lifetime.
 
 The [load driver](../misc/nogc/load/main.go) measured one request and
 reply at a time per connection on Linux/amd64. Each result below is the
@@ -366,16 +368,16 @@ and [raw samples](nogc-load.csv).
 | http-echo, processheap before changes | 16 | 158,477 | 86.129 | 307.208 | 897.423 | 248.49 MiB | 0 |
 | http-echo, processheap with local byte sites | 16 | 152,925 | 85.056 | 312.831 | 695.893 | 248.00 MiB | 0 |
 | http-echo, processheap with request arena | 16 | 167,288 | 80.340 | 293.648 | 788.265 | 204.85 MiB | 0 |
+| http-echo, stock Go 1.27.5 replay | 16 | 146,688 | 88.641 | 500.094 | 1,275.391 | 12.92 MiB | 83 |
+| http-echo, processheap with private requests | 16 | 158,719 | 89.362 | 283.453 | 771.560 | 22.54 MiB | 0 |
 | routefilter using tidwall/match, strict nogc | 4 | 123,330 | 28.162 | 93.690 | 251.210 | 236 KiB | 0 |
 
-The arena reduced final RSS by 17.56% relative to the original
-processheap build. It still retained about 2.02 KiB more per HTTP
-request between 100,000 and 1,000,000 operations. Tail latency varied
-between runs. The median p99.9 was worse than with local byte sites
-alone. Short loopback tests cannot establish a general speed advantage.
-The routefilter protocol, payloads and concurrency differ from HTTP.
+The first four HTTP rows are historical. The replay and private request
+rows use fresh runs on the same host. The short trials measure loopback
+traffic and include both client and server overhead. The routefilter
+protocol, payloads and concurrency differ from HTTP.
 
-![Resident memory of http-echo over 100,000 and one million requests](nogc-rss.svg)
+![RSS over one million requests with the original arena, private storage and stock Go](nogc-rss.svg)
 
 ### Which storage can be reused
 
@@ -390,18 +392,24 @@ The routefilter protocol, payloads and concurrency differ from HTTP.
   A site can reuse its own space after its previous result dies.
   Oversized or excess loans use the existing function-scoped allocator.
   A child goroutine never inherits the region. The extra state costs
-  56 bytes per goroutine in processheap, including non-HTTP goroutines.
-- A separate typed pool holds the private response header snapshot for
+  64 bytes per goroutine in processheap, including non-HTTP goroutines.
+- A separate typed pool holds a private response header snapshot for
   up to eight keys and sixteen values. Larger copies take the ordinary
-  path. User-visible maps, requests, contexts, channel payloads and
-  ambiguous escapes keep their normal lifetimes. HTTP/2 stays on its
-  existing code path. There is no general bulk release of heap objects.
-- In the instrumented http-echo run, all 100,000 requests used the
-  private snapshot path. The byte arena saw **zero loans**. The app
-  still made about 23 heap allocations per request. A 90% recycling
-  rate remains unproven. The [ownership probe](../src/cmd/compile/internal/test/testdata/nogc/requestarena/main.go)
-  exercises both storage paths and checks references retained by the
-  application.
+  path.
+- A [compiler proof](nogc-audit.md#http1-request-ownership) lets the
+  HTTP/1 server reuse a typed Request, URL, response, two header maps
+  and small value slices on the same keep-alive connection. The server
+  checks the exact HandlerFunc after route selection. Unknown calls,
+  retained maps, slices or pointers, asynchronous uses and unproven
+  middleware keep process-lifetime storage. Strings retain independent
+  backing. HTTP/2 stays on its existing path.
+- In a separate instrumented run, 16 connections reused storage
+  999,984 times across 1,000,000 private completions. All used private
+  header snapshots. There were zero byte loans. Average heap allocations
+  fell from about 23 per request in the earlier run to about
+  9.0. The reduction in RSS does not establish a 90% recycling
+  rate for allocations. The [retention tests](../src/net/http/requestslots_linux_amd64_test.go)
+  check that aliased data survives later requests.
 
 ## Next milestone
 
@@ -415,9 +423,9 @@ moves byte buffers from one producer to one to four cooperative workers
 running the same consumer on a single thread.
 The [worker echo server](nogc-audit.md#cooperative-network-io-on-linuxamd64)
 now parks individual handlers on epoll and closes their connections on
-return. The next priority for processheap is to prove when a parsed
-request or header map stays private across an entire handler chain.
-The HTTP profile shows that parsing and setting headers dominate
-remaining allocations. Preserve the heap path across unknown interface
-calls, retained aliases and background reads. Repeat the one-million
-request check before recommending a long-lived service.
+return. In processheap, the http-echo server still grows by about
+160 resident bytes per additional request after the first 100,000.
+The next targets are the logging adapter and immutable request-line
+and header strings. Any reuse must preserve strings saved by user code.
+Keep the million-request comparison and retained-alias tests as release
+checks before recommending long-lived services.

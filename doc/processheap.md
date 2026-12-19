@@ -14,9 +14,10 @@ limit here. Apply an external memory budget and reduce build parallelism
 for large packages. Allocation failure can terminate a command.
 
 The [HTTP/1.x request arena](nogc.md#http-request-storage-and-third-party-workloads)
-helps with proven byte temporaries and private header snapshots.
-The [million-request run](nogc-audit.md#third-party-load-audit) still
-grew to 1.93 GiB. Heap retention continues after response flush.
+also reuses parsed requests and small header maps for proven handlers.
+In the [million-request run](nogc-audit.md#http1-request-ownership),
+http-echo ended at 159.34 MiB, down from 1.93 GiB. Memory kept growing.
+The final 100,000 requests added 15.17 MiB.
 
 ## Choose a target
 

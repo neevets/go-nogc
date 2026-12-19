@@ -1,91 +1,105 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="402" viewBox="0 0 960 402" role="img" aria-labelledby="title desc">
-<title id="title">Resident memory of hashicorp/http-echo under HTTP/1.1 load</title>
-<desc id="desc">The median final RSS after 100,000 requests is 13 MiB for stock Go, 248 MiB for processheap and 205 MiB with the arena. The arena process reaches 1,978 MiB after one million requests.</desc>
-<rect width="960" height="402" rx="8" fill="#f7f9fc"/>
-<g fill="#152943" font-family="system-ui, sans-serif">
-<text x="34" y="34" font-weight="700" font-size="21">http-echo server RSS in MiB</text>
-<text x="34" y="61" font-size="14">16 persistent HTTP/1.1 connections on loopback</text>
-<g font-size="12">
-<path d="M 78 304.00 h 330" stroke="#cfdae7"/><text x="68" y="308.00" text-anchor="end">0</text>
-<path d="M 78 262.65 h 330" stroke="#cfdae7"/><text x="68" y="266.65" text-anchor="end">50</text>
-<path d="M 78 221.31 h 330" stroke="#cfdae7"/><text x="68" y="225.31" text-anchor="end">100</text>
-<path d="M 78 179.96 h 330" stroke="#cfdae7"/><text x="68" y="183.96" text-anchor="end">150</text>
-<path d="M 78 138.62 h 330" stroke="#cfdae7"/><text x="68" y="142.62" text-anchor="end">200</text>
-<path d="M 78 97.27 h 330" stroke="#cfdae7"/><text x="68" y="101.27" text-anchor="end">250</text>
-<text x="78" y="327" text-anchor="middle">0</text>
-<text x="144" y="327" text-anchor="middle">20k</text>
-<text x="210" y="327" text-anchor="middle">40k</text>
-<text x="276" y="327" text-anchor="middle">60k</text>
-<text x="342" y="327" text-anchor="middle">80k</text>
-<text x="408" y="327" text-anchor="middle">100k</text>
-<path d="M 552 304.00 h 330" stroke="#cfdae7"/><text x="542" y="308.00" text-anchor="end">0</text>
-<path d="M 552 251.56 h 330" stroke="#cfdae7"/><text x="542" y="255.56" text-anchor="end">500</text>
-<path d="M 552 199.12 h 330" stroke="#cfdae7"/><text x="542" y="203.12" text-anchor="end">1,000</text>
-<path d="M 552 146.68 h 330" stroke="#cfdae7"/><text x="542" y="150.68" text-anchor="end">1,500</text>
-<path d="M 552 94.24 h 330" stroke="#cfdae7"/><text x="542" y="98.24" text-anchor="end">2,000</text>
-<text x="552" y="327" text-anchor="middle">0</text>
-<text x="618" y="327" text-anchor="middle">200k</text>
-<text x="684" y="327" text-anchor="middle">400k</text>
-<text x="750" y="327" text-anchor="middle">600k</text>
-<text x="816" y="327" text-anchor="middle">800k</text>
-<text x="882" y="327" text-anchor="middle">1M</text>
-<polyline points="78.0,298.33 111.0,277.51 144.0,257.60 177.0,237.68 210.0,217.80 243.0,197.87 276.0,177.94 309.0,158.09 342.0,138.23 375.0,118.38 408.0,98.52" fill="none" stroke="#b34726" stroke-width="3" stroke-linejoin="round"/>
-<circle cx="78" cy="298.33" r="3" fill="#b34726"/>
-<circle cx="111" cy="277.51" r="3" fill="#b34726"/>
-<circle cx="144" cy="257.60" r="3" fill="#b34726"/>
-<circle cx="177" cy="237.68" r="3" fill="#b34726"/>
-<circle cx="210" cy="217.80" r="3" fill="#b34726"/>
-<circle cx="243" cy="197.87" r="3" fill="#b34726"/>
-<circle cx="276" cy="177.94" r="3" fill="#b34726"/>
-<circle cx="309" cy="158.09" r="3" fill="#b34726"/>
-<circle cx="342" cy="138.23" r="3" fill="#b34726"/>
-<circle cx="375" cy="118.38" r="3" fill="#b34726"/>
-<circle cx="408" cy="98.52" r="3" fill="#b34726"/>
-<polyline points="78.0,299.02 111.0,281.49 144.0,265.12 177.0,248.77 210.0,232.45 243.0,216.13 276.0,199.80 309.0,183.50 342.0,167.22 375.0,150.90 408.0,134.60" fill="none" stroke="#3e50bb" stroke-width="3" stroke-linejoin="round"/>
-<circle cx="78" cy="299.02" r="3" fill="#3e50bb"/>
-<circle cx="111" cy="281.49" r="3" fill="#3e50bb"/>
-<circle cx="144" cy="265.12" r="3" fill="#3e50bb"/>
-<circle cx="177" cy="248.77" r="3" fill="#3e50bb"/>
-<circle cx="210" cy="232.45" r="3" fill="#3e50bb"/>
-<circle cx="243" cy="216.13" r="3" fill="#3e50bb"/>
-<circle cx="276" cy="199.80" r="3" fill="#3e50bb"/>
-<circle cx="309" cy="183.50" r="3" fill="#3e50bb"/>
-<circle cx="342" cy="167.22" r="3" fill="#3e50bb"/>
-<circle cx="375" cy="150.90" r="3" fill="#3e50bb"/>
-<circle cx="408" cy="134.60" r="3" fill="#3e50bb"/>
-<polyline points="78.0,298.84 111.0,293.59 144.0,293.11 177.0,293.15 210.0,293.12 243.0,293.01 276.0,293.29 309.0,293.02 342.0,293.24 375.0,293.19 408.0,293.08" fill="none" stroke="#007a64" stroke-width="3" stroke-linejoin="round"/>
-<circle cx="78" cy="298.84" r="3" fill="#007a64"/>
-<circle cx="111" cy="293.59" r="3" fill="#007a64"/>
-<circle cx="144" cy="293.11" r="3" fill="#007a64"/>
-<circle cx="177" cy="293.15" r="3" fill="#007a64"/>
-<circle cx="210" cy="293.12" r="3" fill="#007a64"/>
-<circle cx="243" cy="293.01" r="3" fill="#007a64"/>
-<circle cx="276" cy="293.29" r="3" fill="#007a64"/>
-<circle cx="309" cy="293.02" r="3" fill="#007a64"/>
-<circle cx="342" cy="293.24" r="3" fill="#007a64"/>
-<circle cx="375" cy="293.19" r="3" fill="#007a64"/>
-<circle cx="408" cy="293.08" r="3" fill="#007a64"/>
-<polyline points="552.0,303.37 585.0,282.53 618.0,261.84 651.0,241.16 684.0,220.49 717.0,199.81 750.0,179.15 783.0,158.48 816.0,137.82 849.0,117.16 882.0,96.51" fill="none" stroke="#3e50bb" stroke-width="3" stroke-linejoin="round"/>
-<circle cx="552" cy="303.37" r="3" fill="#3e50bb"/>
-<circle cx="585" cy="282.53" r="3" fill="#3e50bb"/>
-<circle cx="618" cy="261.84" r="3" fill="#3e50bb"/>
-<circle cx="651" cy="241.16" r="3" fill="#3e50bb"/>
-<circle cx="684" cy="220.49" r="3" fill="#3e50bb"/>
-<circle cx="717" cy="199.81" r="3" fill="#3e50bb"/>
-<circle cx="750" cy="179.15" r="3" fill="#3e50bb"/>
-<circle cx="783" cy="158.48" r="3" fill="#3e50bb"/>
-<circle cx="816" cy="137.82" r="3" fill="#3e50bb"/>
-<circle cx="849" cy="117.16" r="3" fill="#3e50bb"/>
-<circle cx="882" cy="96.51" r="3" fill="#3e50bb"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="534" viewBox="0 0 1120 534" role="img" aria-labelledby="title description">
+<title id="title">Server RSS over one million HTTP/1.1 requests</title>
+<desc id="description">The earlier request arena reached 1,978.4 MiB. Private request storage reached 159.3 MiB and kept rising. Stock Go ended at 13.6 MiB. Two plots show the same request counts at different vertical scales.</desc>
+<rect width="1120" height="534" rx="14" fill="#ffffff"/>
+<g font-family="DejaVu Sans, sans-serif">
+<text x="32" y="43" text-anchor="start" fill="#142943" font-size="27" font-weight="700">Server RSS over one million HTTP/1.1 requests</text>
+<text x="32" y="73" text-anchor="start" fill="#435670" font-size="16" font-weight="400">hashicorp/http-echo   /   Linux amd64   /   16 persistent connections   /   one process per run</text>
+<path d="M32 96 L1088 96" stroke="#d9e2ea" stroke-width="1"/>
+<path d="M34 122 L64 122" stroke="#a34025" stroke-width="4"/>
+<text x="75" y="127" text-anchor="start" fill="#a34025" font-size="15" font-weight="700">Earlier arena</text>
+<path d="M270 122 L300 122" stroke="#075fc1" stroke-width="4"/>
+<text x="311" y="127" text-anchor="start" fill="#075fc1" font-size="15" font-weight="700">Private request storage</text>
+<path d="M595 122 L625 122" stroke="#00775c" stroke-width="4"/>
+<text x="636" y="127" text-anchor="start" fill="#00775c" font-size="15" font-weight="700">Stock Go 1.27.5</text>
+<text x="82" y="170" text-anchor="start" fill="#142943" font-size="17" font-weight="700">Before and after · MiB</text>
+<path d="M82 404.0 L464 404.0" stroke="#d9e2ea" stroke-width="1"/>
+<text x="71" y="409.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">0</text>
+<path d="M82 352.0 L464 352.0" stroke="#d9e2ea" stroke-width="1"/>
+<text x="71" y="357.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">500</text>
+<path d="M82 300.0 L464 300.0" stroke="#d9e2ea" stroke-width="1"/>
+<text x="71" y="305.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">1,000</text>
+<path d="M82 248.0 L464 248.0" stroke="#d9e2ea" stroke-width="1"/>
+<text x="71" y="253.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">1,500</text>
+<path d="M82 196.0 L464 196.0" stroke="#d9e2ea" stroke-width="1"/>
+<text x="71" y="201.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">2,000</text>
+<text x="82.0" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">0%</text>
+<text x="158.4" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">20%</text>
+<text x="234.8" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">40%</text>
+<text x="311.2" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">60%</text>
+<text x="387.6" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">80%</text>
+<text x="464.0" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">100%</text>
+<polyline points="82.0,403.4 120.2,382.7 158.4,362.2 196.6,341.7 234.8,321.2 273.0,300.7 311.2,280.2 349.4,259.7 387.6,239.2 425.8,218.7 464.0,198.2" fill="none" stroke="#a34025" stroke-linejoin="round" stroke-width="3.5"/>
+<circle cx="82.0" cy="403.4" r="3.6" fill="#a34025"><title>0 requests, 5.98 MiB</title></circle>
+<circle cx="120.2" cy="382.7" r="3.6" fill="#a34025"><title>100,000 requests, 204.74 MiB</title></circle>
+<circle cx="158.4" cy="362.2" r="3.6" fill="#a34025"><title>200,000 requests, 401.95 MiB</title></circle>
+<circle cx="196.6" cy="341.7" r="3.6" fill="#a34025"><title>300,000 requests, 599.16 MiB</title></circle>
+<circle cx="234.8" cy="321.2" r="3.6" fill="#a34025"><title>400,000 requests, 796.22 MiB</title></circle>
+<circle cx="273.0" cy="300.7" r="3.6" fill="#a34025"><title>500,000 requests, 993.48 MiB</title></circle>
+<circle cx="311.2" cy="280.2" r="3.6" fill="#a34025"><title>600,000 requests, 1,190.46 MiB</title></circle>
+<circle cx="349.4" cy="259.7" r="3.6" fill="#a34025"><title>700,000 requests, 1,387.52 MiB</title></circle>
+<circle cx="387.6" cy="239.2" r="3.6" fill="#a34025"><title>800,000 requests, 1,584.48 MiB</title></circle>
+<circle cx="425.8" cy="218.7" r="3.6" fill="#a34025"><title>900,000 requests, 1,781.52 MiB</title></circle>
+<circle cx="464.0" cy="198.2" r="3.6" fill="#a34025"><title>1,000,000 requests, 1,978.42 MiB</title></circle>
+<text x="474" y="203" text-anchor="start" fill="#a34025" font-size="14" font-weight="700">1,978.4</text>
+<polyline points="82.0,403.4 120.2,401.7 158.4,400.1 196.6,398.5 234.8,396.9 273.0,395.3 311.2,393.8 349.4,392.2 387.6,390.6 425.8,389.0 464.0,387.4" fill="none" stroke="#075fc1" stroke-linejoin="round" stroke-width="3.5"/>
+<circle cx="82.0" cy="403.4" r="3.6" fill="#075fc1"><title>0 requests, 6.07 MiB</title></circle>
+<circle cx="120.2" cy="401.7" r="3.6" fill="#075fc1"><title>100,000 requests, 22.37 MiB</title></circle>
+<circle cx="158.4" cy="400.1" r="3.6" fill="#075fc1"><title>200,000 requests, 37.60 MiB</title></circle>
+<circle cx="196.6" cy="398.5" r="3.6" fill="#075fc1"><title>300,000 requests, 52.85 MiB</title></circle>
+<circle cx="234.8" cy="396.9" r="3.6" fill="#075fc1"><title>400,000 requests, 68.04 MiB</title></circle>
+<circle cx="273.0" cy="395.3" r="3.6" fill="#075fc1"><title>500,000 requests, 83.22 MiB</title></circle>
+<circle cx="311.2" cy="393.8" r="3.6" fill="#075fc1"><title>600,000 requests, 98.51 MiB</title></circle>
+<circle cx="349.4" cy="392.2" r="3.6" fill="#075fc1"><title>700,000 requests, 113.71 MiB</title></circle>
+<circle cx="387.6" cy="390.6" r="3.6" fill="#075fc1"><title>800,000 requests, 128.96 MiB</title></circle>
+<circle cx="425.8" cy="389.0" r="3.6" fill="#075fc1"><title>900,000 requests, 144.16 MiB</title></circle>
+<circle cx="464.0" cy="387.4" r="3.6" fill="#075fc1"><title>1,000,000 requests, 159.34 MiB</title></circle>
+<text x="474" y="392" text-anchor="start" fill="#075fc1" font-size="14" font-weight="700">159.3</text>
+<text x="625" y="170" text-anchor="start" fill="#142943" font-size="17" font-weight="700">Closer view · MiB</text>
+<path d="M625 404.0 L1007 404.0" stroke="#d9e2ea" stroke-width="1"/>
+<text x="614" y="409.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">0</text>
+<path d="M625 352.0 L1007 352.0" stroke="#d9e2ea" stroke-width="1"/>
+<text x="614" y="357.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">50</text>
+<path d="M625 300.0 L1007 300.0" stroke="#d9e2ea" stroke-width="1"/>
+<text x="614" y="305.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">100</text>
+<path d="M625 248.0 L1007 248.0" stroke="#d9e2ea" stroke-width="1"/>
+<text x="614" y="253.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">150</text>
+<path d="M625 196.0 L1007 196.0" stroke="#d9e2ea" stroke-width="1"/>
+<text x="614" y="201.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">200</text>
+<text x="625.0" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">0%</text>
+<text x="701.4" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">20%</text>
+<text x="777.8" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">40%</text>
+<text x="854.2" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">60%</text>
+<text x="930.6" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">80%</text>
+<text x="1007.0" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">100%</text>
+<polyline points="625.0,397.4 663.2,390.6 701.4,390.9 739.6,390.0 777.8,390.3 816.0,390.4 854.2,389.9 892.4,390.0 930.6,390.1 968.8,390.0 1007.0,389.9" fill="none" stroke="#00775c" stroke-linejoin="round" stroke-width="3.5"/>
+<circle cx="625.0" cy="397.4" r="3.6" fill="#00775c"><title>0 requests, 6.32 MiB</title></circle>
+<circle cx="663.2" cy="390.6" r="3.6" fill="#00775c"><title>100,000 requests, 12.90 MiB</title></circle>
+<circle cx="701.4" cy="390.9" r="3.6" fill="#00775c"><title>200,000 requests, 12.61 MiB</title></circle>
+<circle cx="739.6" cy="390.0" r="3.6" fill="#00775c"><title>300,000 requests, 13.49 MiB</title></circle>
+<circle cx="777.8" cy="390.3" r="3.6" fill="#00775c"><title>400,000 requests, 13.13 MiB</title></circle>
+<circle cx="816.0" cy="390.4" r="3.6" fill="#00775c"><title>500,000 requests, 13.05 MiB</title></circle>
+<circle cx="854.2" cy="389.9" r="3.6" fill="#00775c"><title>600,000 requests, 13.54 MiB</title></circle>
+<circle cx="892.4" cy="390.0" r="3.6" fill="#00775c"><title>700,000 requests, 13.45 MiB</title></circle>
+<circle cx="930.6" cy="390.1" r="3.6" fill="#00775c"><title>800,000 requests, 13.34 MiB</title></circle>
+<circle cx="968.8" cy="390.0" r="3.6" fill="#00775c"><title>900,000 requests, 13.49 MiB</title></circle>
+<circle cx="1007.0" cy="389.9" r="3.6" fill="#00775c"><title>1,000,000 requests, 13.59 MiB</title></circle>
+<text x="1017" y="395" text-anchor="start" fill="#00775c" font-size="14" font-weight="700">13.6</text>
+<polyline points="625.0,397.7 663.2,380.7 701.4,364.9 739.6,349.0 777.8,333.2 816.0,317.5 854.2,301.5 892.4,285.7 930.6,269.9 968.8,254.1 1007.0,238.3" fill="none" stroke="#075fc1" stroke-linejoin="round" stroke-width="3.5"/>
+<circle cx="625.0" cy="397.7" r="3.6" fill="#075fc1"><title>0 requests, 6.07 MiB</title></circle>
+<circle cx="663.2" cy="380.7" r="3.6" fill="#075fc1"><title>100,000 requests, 22.37 MiB</title></circle>
+<circle cx="701.4" cy="364.9" r="3.6" fill="#075fc1"><title>200,000 requests, 37.60 MiB</title></circle>
+<circle cx="739.6" cy="349.0" r="3.6" fill="#075fc1"><title>300,000 requests, 52.85 MiB</title></circle>
+<circle cx="777.8" cy="333.2" r="3.6" fill="#075fc1"><title>400,000 requests, 68.04 MiB</title></circle>
+<circle cx="816.0" cy="317.5" r="3.6" fill="#075fc1"><title>500,000 requests, 83.22 MiB</title></circle>
+<circle cx="854.2" cy="301.5" r="3.6" fill="#075fc1"><title>600,000 requests, 98.51 MiB</title></circle>
+<circle cx="892.4" cy="285.7" r="3.6" fill="#075fc1"><title>700,000 requests, 113.71 MiB</title></circle>
+<circle cx="930.6" cy="269.9" r="3.6" fill="#075fc1"><title>800,000 requests, 128.96 MiB</title></circle>
+<circle cx="968.8" cy="254.1" r="3.6" fill="#075fc1"><title>900,000 requests, 144.16 MiB</title></circle>
+<circle cx="1007.0" cy="238.3" r="3.6" fill="#075fc1"><title>1,000,000 requests, 159.34 MiB</title></circle>
+<text x="1017" y="243" text-anchor="start" fill="#075fc1" font-size="14" font-weight="700">159.3</text>
+<path d="M32 456 L1088 456" stroke="#d9e2ea" stroke-width="1"/>
+<text x="32" y="488" text-anchor="start" fill="#142943" font-size="17" font-weight="700">Final RSS fell 91.95% from the earlier arena. The last 100,000 requests still added 15.2 MiB.</text>
+<text x="32" y="515" text-anchor="start" fill="#435670" font-size="14" font-weight="400">The horizontal axis shows completed requests. Each point samples server RSS from /proc at a batch boundary.</text>
 </g>
-<g font-size="13" font-weight="600">
-<text x="419" y="102" fill="#b34726">248</text>
-<text x="419" y="139" fill="#3e50bb">205</text>
-<text x="419" y="297" fill="#007a64">13</text>
-<text x="895" y="102" fill="#3e50bb">1,978</text>
-<text x="78" y="76" fill="#b34726">Base</text><text x="160" y="76" fill="#3e50bb">Arena</text><text x="250" y="76" fill="#007a64">Stock Go</text>
-<text x="552" y="76" fill="#3e50bb">Arena</text>
-</g>
-<text x="78" y="363" font-size="14">100,000 requests · median of three runs</text>
-<text x="552" y="363" font-size="14">1,000,000 requests · one continuous run</text>
-</g></svg>
+</svg>
