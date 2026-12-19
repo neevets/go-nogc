@@ -10,6 +10,7 @@ import (
 	"context"
 	"net"
 	"reflect"
+	"sync"
 	"unsafe"
 )
 
@@ -57,9 +58,58 @@ type requestSlots struct {
 
 func (a *requestSlots) postponed() bool { return a.plain }
 
-func (a *requestSlots) take(h Handler) *requestSlot {
+// The cache is private to one Server. Only connection handoffs use
+// its lock. Keep-alive requests keep their slot without synchronization.
+const maxIdleRequestSlots = 64
+
+type requestSlotCache struct {
+	mu   sync.Mutex
+	idle []*requestSlot
+}
+
+func (p *requestSlotCache) get() *requestSlot {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := len(p.idle)
+	if n == 0 {
+		return nil
+	}
+	s := p.idle[n-1]
+	p.idle[n-1] = nil
+	p.idle = p.idle[:n-1]
+	return s
+}
+
+// take clears ready before touching the parser. Only finish, after a
+// proven handler and a completed response, can set it again. Partial
+// reads, unknown handlers, hijack and panic never authorize a return.
+func (c *conn) releaseRequestSlot() {
+	a := c.slots
+	c.slots = requestSlots{}
+	c.lastMethod = ""
+	if !a.ready || !a.plain || a.slot == nil || c.curReq.Load() != nil {
+		return
+	}
+	// reset has cleared all typed fields and both maps. Scrub the
+	// remaining private byte arrays before changing clients.
+	s := a.slot
+	if s.text != nil {
+		clear(s.text[:])
+	}
+	if s.log != nil {
+		*s.log = requestLog{}
+	}
+	p := &c.server.idleRequests
+	p.mu.Lock()
+	if len(p.idle) < maxIdleRequestSlots {
+		p.idle = append(p.idle, s)
+	}
+	p.mu.Unlock()
+}
+
+func (a *requestSlots) take(server *Server) *requestSlot {
 	a.plain = false
-	switch f := h.(type) {
+	switch f := server.Handler.(type) {
 	case nil, *ServeMux:
 	case HandlerFunc:
 		if private, _ := handlerProof(f); !private {
@@ -71,8 +121,16 @@ func (a *requestSlots) take(h Handler) *requestSlot {
 		return nil
 	}
 	if !a.ready {
-		a.slot = &requestSlot{in: make(Header, 8), out: make(Header, 8)}
-	} else if slotStats {
+		a.slot = server.idleRequests.get()
+		if a.slot == nil {
+			a.slot = &requestSlot{in: make(Header, 8), out: make(Header, 8)}
+			return a.slot
+		}
+		if slotStats {
+			slotHandoffs.Add(1)
+		}
+	}
+	if slotStats {
 		slotReuses.Add(1)
 		if a.slot.text != nil {
 			slotText.Add(1)

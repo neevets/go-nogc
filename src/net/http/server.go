@@ -713,12 +713,23 @@ type connReader struct {
 
 func (cr *connReader) lock() {
 	cr.mu.Lock()
-	if cr.cond == nil {
+	if !useRequestSlots && cr.cond == nil {
 		cr.cond = sync.NewCond(&cr.mu)
 	}
 }
 
 func (cr *connReader) unlock() { cr.mu.Unlock() }
+
+// For private requests there is normally no concurrent read to abort.
+// Read the condition pointer while holding mu, since a waiter may install
+// it when a subsequent read starts.
+func (cr *connReader) unlockAndNotify() {
+	cond := cr.cond
+	cr.unlock()
+	if !useRequestSlots || cond != nil {
+		cond.Broadcast()
+	}
+}
 
 func (cr *connReader) releaseConn() {
 	cr.lock()
@@ -776,8 +787,7 @@ func (cr *connReader) backgroundRead() {
 	}
 	cr.aborted = false
 	cr.inRead = false
-	cr.unlock()
-	cr.cond.Broadcast()
+	cr.unlockAndNotify()
 }
 
 func (cr *connReader) abortPendingRead() {
@@ -785,6 +795,9 @@ func (cr *connReader) abortPendingRead() {
 	defer cr.unlock()
 	if !cr.inRead {
 		return
+	}
+	if useRequestSlots && cr.cond == nil {
+		cr.cond = sync.NewCond(&cr.mu)
 	}
 	cr.aborted = true
 	cr.rwc.SetReadDeadline(aLongTimeAgo)
@@ -859,9 +872,7 @@ func (cr *connReader) Read(p []byte) (n int, err error) {
 		cr.handleReadErrorLocked(err)
 	}
 	cr.remain -= int64(n)
-	cr.unlock()
-
-	cr.cond.Broadcast()
+	cr.unlockAndNotify()
 	return n, err
 }
 
@@ -1054,7 +1065,7 @@ func (c *conn) readRequest(ctx context.Context) (w *response, err error) {
 		// The previous method has been checked for POST. Drop the
 		// last reference before parsing into a borrowed input slab.
 		c.lastMethod = ""
-		slot = c.slots.take(c.server.Handler)
+		slot = c.slots.take(c.server)
 	}
 	req, err := readRequestInto(c.bufr, int64(c.server.maxHeaderValueCount()), slot)
 	if err != nil {
@@ -2088,6 +2099,9 @@ func (c *conn) serve(ctx context.Context) {
 	}
 
 	// HTTP/1.x from here on.
+	if useRequestSlots {
+		defer c.releaseRequestSlot()
+	}
 	if useRequestArena {
 		// Panic, Goexit and hijack bypass finishRequest. All handler
 		// defers have finished before we enter this cleanup.
@@ -2206,6 +2220,11 @@ func (c *conn) serve(ctx context.Context) {
 		if !w.shouldReuseConnection() {
 			if w.requestBodyLimitHit.Load() || w.closedRequestBodyEarly() {
 				c.closeWriteAndWait()
+			} else if useRequestSlots && w.wantsClose && c.slots.postponed() && c.werr == nil {
+				// Explicit close after a complete bodyless exchange.
+				// finishRequest has joined any background read.
+				c.curReq.Store(nil)
+				c.slots.finish()
 			}
 			return
 		}
@@ -2213,7 +2232,7 @@ func (c *conn) serve(ctx context.Context) {
 		c.curReq.Store(nil)
 		if useRequestSlots {
 			// finishRequest has flushed and joined the background read.
-			// This is the only edge that permits reuse on this connection.
+			// A clean slot stays local until this connection ends.
 			c.slots.finish()
 		}
 
@@ -3245,7 +3264,8 @@ type Server struct {
 	// prioritization.
 	DisableClientPriority bool
 
-	inShutdown atomic.Bool // true when server is in shutdown
+	idleRequests requestSlotCache
+	inShutdown   atomic.Bool // true when server is in shutdown
 
 	disableKeepAlives atomic.Bool
 	nextProtoOnce     sync.Once // guards setupHTTP2_* init

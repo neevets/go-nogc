@@ -49,13 +49,12 @@ var requestCache map[string]*Request
 
 func isPrivate(f HandlerFunc) bool { p, _ := handlerProof(f); return p }
 
-func testRequests(t *testing.T, h Handler) (net.Conn, *bufio.Reader) {
+func privateTestServer(t *testing.T, s *Server) string {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Handler: h}
 	done := make(chan error, 1)
 	go func() { done <- s.Serve(ln) }()
 	t.Cleanup(func() {
@@ -64,7 +63,12 @@ func testRequests(t *testing.T, h Handler) (net.Conn, *bufio.Reader) {
 			t.Error(err)
 		}
 	})
-	c, err := net.Dial("tcp4", ln.Addr().String())
+	return ln.Addr().String()
+}
+
+func testRequests(t *testing.T, h Handler) (net.Conn, *bufio.Reader) {
+	t.Helper()
+	c, err := net.Dial("tcp4", privateTestServer(t, &Server{Handler: h}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +231,7 @@ func TestHTTPPrivateHeaderLifetime(t *testing.T) {
 	if !isPrivate(f) {
 		t.Fatal("no proof for private header writes")
 	}
-	s := slots.take(f)
+	s := slots.take(&Server{Handler: f})
 	s.req = Request{Method: "GET", Body: NoBody}
 	s.res.req = &s.req
 	s.res.handlerHeader = s.out
@@ -461,5 +465,151 @@ func TestHTTPPrivateStringProof(t *testing.T) {
 		if _, text := handlerProof(f); text {
 			t.Errorf("unexpected text proof for %s", name)
 		}
+	}
+}
+
+// An explicit close gives the client an EOF after the server's handoff.
+// Follow one physical slot across clients, including a handler retaining
+// strings and another retaining a complete request.
+func TestHTTPPrivateConnectionHandoff(t *testing.T) {
+	mux := NewServeMux()
+	mux.HandleFunc("/", privateText)
+	held := make(chan *Request, 1)
+	mux.HandleFunc("/hold", func(w ResponseWriter, r *Request) { held <- r })
+	saved := make(chan string, 1)
+	mux.HandleFunc("/save", func(w ResponseWriter, r *Request) { saved <- r.Header.Get("X-Name") })
+	s := &Server{Handler: mux}
+	addr := privateTestServer(t, s)
+	send := func(path, value string) {
+		t.Helper()
+		c, err := net.DialTimeout("tcp4", addr, 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.SetDeadline(time.Now().Add(5 * time.Second))
+		_, err = fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: local\r\nX-Name: %s\r\nConnection: close\r\n\r\n", path, value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := io.ReadAll(c)
+		if err != nil || !strings.HasPrefix(string(wire), "HTTP/1.1 200 OK\r\n") {
+			t.Fatalf("%s reply=%q err=%v", path, wire, err)
+		}
+		if strings.HasPrefix(path, "/safe") && !strings.HasSuffix(string(wire), "\r\n\r\nGET "+path+" HTTP/1.1 "+path) {
+			t.Fatalf("unexpected response %q", wire)
+		}
+	}
+	idle := func() *requestSlot {
+		t.Helper()
+		p := &s.idleRequests
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if len(p.idle) != 1 {
+			t.Fatalf("got %d idle slots, want one", len(p.idle))
+		}
+		return p.idle[0]
+	}
+	send("/safe", "secret")
+	first := idle()
+	if len(first.in)+len(first.out) != 0 || first.text == nil || *first.text != [1024]byte{} {
+		t.Fatal("returned unsanitized request")
+	}
+	send("/safe/second", "another-client")
+	if idle() != first {
+		t.Fatal("fresh storage instead of a handoff")
+	}
+	send("/save", "original")
+	text := <-saved
+	send("/safe/third", "third")
+	send("/hold", "retained")
+	r := <-held
+	if s.idleRequests.get() != nil {
+		t.Fatal("returned a retained request to the idle cache")
+	}
+	for i := range 32 {
+		send(fmt.Sprintf("/safe/%d", i), "different")
+	}
+	if text != "original" || r.URL.Path != "/hold" || r.Header.Get("X-Name") != "retained" {
+		t.Fatal("overwrote a previous client's strings or request")
+	}
+}
+
+func TestHTTPPrivateCacheLimits(t *testing.T) {
+	s := new(Server)
+	for i := range maxIdleRequestSlots + 8 {
+		c := &conn{server: s}
+		slot := &requestSlot{log: new(requestLog)}
+		slot.log.line[0] = 1
+		slot.log.clock[0] = 2
+		c.slots = requestSlots{slot: slot, plain: true}
+		c.slots.finish()
+		c.releaseRequestSlot()
+		c.releaseRequestSlot()
+		if i == 0 && len(s.idleRequests.idle) != 1 {
+			t.Fatal("duplicate return")
+		}
+	}
+	if len(s.idleRequests.idle) != maxIdleRequestSlots {
+		t.Fatal("incorrect idle bound")
+	}
+	for range maxIdleRequestSlots {
+		slot := s.idleRequests.get()
+		if slot == nil || *slot.log != (requestLog{}) {
+			t.Fatal("missing or dirty log buffer")
+		}
+	}
+	for _, a := range []requestSlots{
+		{slot: new(requestSlot), plain: true},
+		{slot: new(requestSlot), ready: true},
+	} {
+		c := &conn{server: s, slots: a}
+		c.releaseRequestSlot()
+		if s.idleRequests.get() != nil {
+			t.Fatal("cached an unfinished or non-plain exchange")
+		}
+	}
+}
+
+// Half-close the client after sending the request. The server sees EOF
+// while waiting for the next keep-alive request, without a close header.
+func TestHTTPPrivateConcurrentHandoff(t *testing.T) {
+	s := &Server{Handler: HandlerFunc(privateText)}
+	addr := privateTestServer(t, s)
+	before := slotHandoffs.Load()
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			for j := range 16 {
+				path := fmt.Sprintf("/client/%d/%d", i, j)
+				c, err := net.DialTimeout("tcp4", addr, 5*time.Second)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				c.SetDeadline(time.Now().Add(5 * time.Second))
+				_, err = fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: local\r\n\r\n", path)
+				if err == nil {
+					err = c.(*net.TCPConn).CloseWrite()
+				}
+				if err != nil {
+					c.Close()
+					t.Error(err)
+					return
+				}
+				wire, err := io.ReadAll(c)
+				c.Close()
+				if err != nil || !strings.HasSuffix(string(wire), "\r\n\r\nGET "+path+" HTTP/1.1 "+path) {
+					t.Errorf("client %s got %q, err=%v", path, wire, err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	// Each client waits for EOF before dialing again. At most eight slots
+	// are needed even if every first request runs concurrently.
+	if n := slotHandoffs.Load() - before; n < 8*15 {
+		t.Fatalf("got %d cross-connection reuses, want at least 120", n)
 	}
 }
