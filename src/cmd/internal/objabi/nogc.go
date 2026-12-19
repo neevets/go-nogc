@@ -4,6 +4,16 @@
 
 package objabi
 
+import "strings"
+
+// NoGCModule identifies application packages with a domain-qualified
+// import path. They undergo the same checks as main, including their
+// dependencies, assembly and init tasks. Never treat them as std leaves.
+func NoGCModule(path string) bool {
+	domain, _, ok := strings.Cut(path, "/")
+	return ok && strings.Contains(domain, ".") && domain[0] != '.' && domain[len(domain)-1] != '.'
+}
+
 // NoGCImport identifies packages exposing reviewed leaf operations on
 // linux/amd64. It does not authorize running the package's init graph.
 func NoGCImport(path string) bool {
@@ -26,6 +36,8 @@ func NoGCLeaf(name string) bool {
 		"net/http.StatusText",
 		"math.Abs", "math.Float64bits", "math.Float64frombits", "math.IsInf", "math.IsNaN", "math.Signbit",
 		"strconv.FormatBool",
+		"unicode/utf8.DecodeRuneInString", "unicode/utf8.DecodeLastRuneInString",
+		"unicode/utf8.DecodeLastRune", "unicode/utf8.DecodeRune", "unicode/utf8.EncodeRune",
 		"unicode/utf8.RuneLen", "unicode/utf8.RuneStart", "unicode/utf8.ValidRune",
 		"bytes.Equal", "bytes.HasPrefix", "bytes.HasSuffix", "bytes.CutPrefix", "bytes.CutSuffix",
 		"strings.HasPrefix", "strings.HasSuffix", "strings.CutPrefix", "strings.CutSuffix",

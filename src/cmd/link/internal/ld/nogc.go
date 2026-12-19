@@ -57,12 +57,12 @@ func (d *deadcodePass) checkStandalone() {
 		if !ldr.SymType(s).IsText() {
 			pkg := ldr.SymPkg(s)
 			if ldr.SymType(s).IsData() && objabi.NoGCImport(pkg) && strings.HasPrefix(name, pkg+".") &&
-				!(objabi.NoGCMarker(name) && ldr.SymSize(s) == 0) {
+				!standaloneData(name, ldr.SymSize(s)) {
 				fail(s, "unreviewed standard library data")
 			}
 			continue
 		}
-		if ldr.SymPkg(s) == "main" {
+		if ldr.SymPkg(s) == "main" || !ctxt.IsWindows() && objabi.NoGCModule(ldr.SymPkg(s)) {
 			fi := ldr.FuncInfo(s)
 			if !fi.Valid() || fi.FuncFlag()&abi.FuncFlagAsm != 0 {
 				fail(s, "unaudited application assembly")
@@ -105,11 +105,20 @@ func (d *deadcodePass) checkStandalone() {
 	}
 }
 
+// These unexported decoder tables are statically initialized and only
+// read by the audited UTF-8 functions. Check their expected byte sizes.
+func standaloneData(name string, size int64) bool {
+	return objabi.NoGCMarker(name) && size == 0 ||
+		name == "unicode/utf8.first" && size == 256 ||
+		name == "unicode/utf8.acceptRanges" && size == 32
+}
+
 // Keep this list deliberately small. Any change to the runtime's live
 // code, including assembler helpers, must be reviewed before admission.
 func standaloneText(name string) bool {
 	switch name {
-	case "internal/runtime/syscall/linux.Syscall6", "internal/strconv.FormatBool", "internal/stringslite.HasPrefix", "internal/stringslite.HasSuffix",
+	case "unicode/utf8.decodeRuneInStringSlow", "unicode/utf8.decodeRuneSlow", "unicode/utf8.encodeRuneNonASCII",
+		"internal/runtime/syscall/linux.Syscall6", "internal/strconv.FormatBool", "internal/stringslite.HasPrefix", "internal/stringslite.HasSuffix",
 		"internal/stringslite.CutPrefix", "internal/stringslite.CutSuffix",
 		"_rt0_amd64_windows", "runtime.wintls", "runtime.nogcWindowsExit",
 		"runtime.nogcExitCode", "runtime.nogcWindowsWrite",

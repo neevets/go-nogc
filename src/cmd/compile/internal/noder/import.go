@@ -42,9 +42,9 @@ func (m *gcimports) ImportFrom(path, srcDir string, mode types2.ImportMode) (*ty
 		panic("mode must be 0")
 	}
 
-	// Only the Linux standalone application can use reviewed std leaves.
+	// Standalone application modules may depend on one another and reviewed leaves.
 	// This check covers explicit imports, not the implicit runtime.
-	if base.Debug.NoGCStrict == 2 && !(standaloneLeaves() && objabi.NoGCImport(path)) {
+	if base.Debug.NoGCStrict == 2 && !(standaloneLeaves() && (objabi.NoGCImport(path) || objabi.NoGCModule(path))) {
 		return nil, fmt.Errorf("nogcstrict: unaudited dependency %q", path)
 	}
 	_, pkg, err := readImportFile(path, typecheck.Target, m.ctxt, m.packages)

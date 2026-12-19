@@ -571,4 +571,28 @@ if (cd "$tmp/asm" && GOWORK=off standalone build -buildvcs=false .) >"$tmp/error
     exit 1
 fi
 grep -F 'nogc: unaudited application assembly' "$tmp/error"
+# Imported application packages must pass the same checks as main.
+mkdir "$tmp/asm/lib"
+echo 'package main
+import "example.org/asm/lib"
+func main() { println(lib.F("π")) }' >"$tmp/asm/main.go"
+echo 'package lib
+import "unicode/utf8"
+func F(s string) int { r,_:=utf8.DecodeRuneInString(s); return int(r) }' >"$tmp/asm/lib/lib.go"
+modulebuild() {
+    (cd "$tmp/asm" && GOWORK=off GOPROXY=off standalone build -buildvcs=false -o "$tmp/module" .)
+}
+modulebuild
+test "$("$tmp/module" 2>&1)" = 960
+noheap "$tmp/module"
+for body in 'import "unsafe"; var _ unsafe.Pointer' 'import "fmt"; var _ = fmt.Sprint' 'import "strings"; var _ = strings.NewReplacer' 'func init() { println("init") }'; do
+    echo "package lib
+$body
+func F(s string) int { return len(s) }" >"$tmp/asm/lib/lib.go"
+    if modulebuild >"$tmp/error" 2>&1; then
+        echo "accepted unsupported dependency: $body" >&2
+        exit 1
+    fi
+    grep -E 'nogcstrict: unaudited|nogc: dynamic package initialization' "$tmp/error"
+done
 echo "standalone packet audit passed"

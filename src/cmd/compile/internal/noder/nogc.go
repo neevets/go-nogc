@@ -12,7 +12,8 @@ import (
 )
 
 func standaloneLeaves() bool {
-	return buildcfg.Experiment.NoGC && buildcfg.GOOS == "linux" && base.Debug.NoGCStrict == 2 && base.Ctxt.Pkgpath == "main"
+	return buildcfg.Experiment.NoGC && buildcfg.GOOS == "linux" && base.Debug.NoGCStrict == 2 &&
+		(base.Ctxt.Pkgpath == "main" || !base.Flag.Std && objabi.NoGCModule(base.Ctxt.Pkgpath))
 }
 
 // Check resolved objects, including dot imports and aliased selectors,
@@ -28,6 +29,9 @@ func checkNoGCUses(m posMap, pkg *types2.Package, info *types2.Info) {
 			continue
 		}
 		path := obj.Pkg().Path()
+		if objabi.NoGCModule(path) {
+			continue
+		}
 		name := path + "." + obj.Name()
 		if objabi.NoGCImport(path) {
 			switch x := obj.(type) {
