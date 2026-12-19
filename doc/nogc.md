@@ -299,6 +299,9 @@ func example() {
   puts the region token in the caller's frame. Cleanup runs on function
   return or supported panic, after user defers. It does not run at the end
   of an inner block. The token is not part of the Go struct layout.
+  [Direct constructors](nogc-audit.md#bounded-text-and-string-maps-on-linuxamd64)
+  can also return an immutable string or a literal with two to four
+  separately backed byte slices. Each backing consumes one token.
 * Only a proven exclusive local byte slice or holder field can use
   `b = append(b, ...)` with region growth. Indexing, length, capacity
   and resetting the length with `b = b[:0]` are supported. A new backing
@@ -306,17 +309,21 @@ func example() {
   Shared views, captured owners, copying the holder and self-append
   prevent this optimization. The linker rejects remaining heap paths.
   Capacity growth uses nextslicecap without Go heap class rounding.
-* The map prototype accepts local `make(map[uint64]int64)` with an
+* The map prototype accepts local `make(map[uint64]int64)` or
+  `make(map[string]int64)` with an
   optional int hint. It supports reads, comma-ok lookups, writes, addition,
   subtraction, increment, decrement, len and delete. One pointer-free
   region contains the header, chain heads and entries. Delete clears an
   entry and returns it to the table's free list. A full table doubles and
   rehashes before retiring the old region. The table retains its high-water
   capacity until cleanup. Hashing is deterministic and is unsuitable for
-  adversarial keys. Iteration, sharing, string keys and general Go maps
-  are outside this prototype.
-* The four-site limit per function includes maps, holders and growing
-  slices. These extensions do not apply to ordinary Go or Windows.
+  adversarial keys. Insertion copies up to 64 bytes per string key
+  and panics above that limit. Iteration and sharing remain unsupported.
+* Direct `strconv.Itoa` and `strconv.FormatInt` calls and selected methods
+  on private zero-value `strings.Builder` and `bytes.Buffer` are available.
+  The buffers accept up to 4,096 bytes. See the [strict example](../src/cmd/compile/internal/test/testdata/nogc/standalone/text.go).
+* The four-site limit per function includes maps, slice backings and
+  string snapshots. These extensions do not apply to ordinary Go or Windows.
 
 ```sh
 dir=src/cmd/compile/internal/test/testdata/nogc
@@ -356,16 +363,19 @@ stock Go. Median final RSS was 7.62 MiB with zero collection traces.
 The unmodified http-echo server also matched one million replies while
 writing 500,000 checked access records to disk.
 
-**POST still grows with traffic.** Decoding a request body remains
-outside the proof and reached 303.22 MiB after 100,000 requests.
-The updated mixed GET workload improved median throughput but regressed
-at p99.9 relative to the previous fork. These are Linux/amd64 processheap
-measurements. The strict nogc runtime still excludes general net/http.
+**Bounded JSON POSTs now reuse request storage.** On the same API,
+100,000 POSTs ended at a median **7.74 MiB**, down from 303.41 MiB in
+a rerun of d0dcfd6. All three million-request runs matched every stock
+reply and reported zero GC traces. Median final RSS was **7.96 MiB**.
+The short POST trials lost 7.17% throughput and p99.9 increased.
+The processheap optimization requires plain HTTP/1, bounded input and a
+proven private handler. Larger values, errors and unproven handlers can
+still grow memory. General net/http remains outside strict nogc.
 
-![Server memory for dynamic GET and POST routes](nogc-api.svg)
+![RSS during bounded JSON POSTs](nogc-api.svg)
 
-See the [ownership rules and measurements](nogc-audit.md#dynamic-routes-and-json)
-and [raw trials](nogc-api.csv).
+See the [POST analysis](nogc-audit.md#bounded-post-and-json-decoding),
+[raw POST trials](nogc-post.csv) and [earlier GET measurements](nogc-audit.md#dynamic-routes-and-json).
 
 ### TCP storage reuse
 
@@ -485,7 +495,6 @@ moves byte buffers from one producer to one to four cooperative workers
 running the same consumer on a single thread.
 The [worker echo server](nogc-audit.md#cooperative-network-io-on-linuxamd64)
 now parks individual handlers on epoll and closes their connections on
-return. In processheap, measure request body lifetimes separately from
-JSON output. Start with bounded POST bodies and test early returns,
-disconnects, malformed data and retained readers before allowing reuse.
+return. In processheap, quantify fallback growth for malformed requests,
+chunked uploads and larger JSON values before extending body reuse.
 Compare TLS and plaintext separately.

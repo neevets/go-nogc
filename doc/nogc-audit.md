@@ -210,19 +210,20 @@ three-word token from the start, including when the constructor panics.
 [Region planning](../src/cmd/compile/internal/walk/nogcregion.go) registers
 the caller's cleanup before any user defer that can see the returned view.
 
-The length is one `int` parameter used once. A direct `[]byte` result
-can also be wrapped in a struct with a single byte slice and any number
+For a single backing, the length is one `int` parameter used once.
+A direct `[]byte` result can also be wrapped in a struct with a single byte slice and any number
 of scalar fields. For structs, other scalar parameters and literal values
 may initialize those fields directly. Only the length parameter changes
 in the private ABI. The [growth test](../src/cmd/compile/internal/test/testdata/nogc/standalone/packet_owner.go)
 checks field values and a nonzero view offset across multiple growths.
 The body may initialize individual elements with
-constant indices and values and return the buffer or a constant-bound
-view. A direct `return make([]byte, n)` also works. Functions used as
-values, additional aliases, nested forwarding and surviving loop aliases
+constant indices and literal or scalar parameter values. It can return
+the buffer or a constant-bound view. A direct `return make([]byte, n)`
+also works. Functions used as values, additional aliases, nested
+forwarding and surviving loop aliases
 are outside this subset. The normal escape analysis follows the moved
 allocation through every caller use. A global slice or interior pointer
-fails the strict check. Each site consumes one of four tokens per frame.
+fails the strict check. Each backing consumes one of four tokens per frame.
 An empty slice owns no storage.
 
 The audit compares stdout and stderr together with normal Go, including a
@@ -234,22 +235,78 @@ The constructor disassembly contains no regional allocation, slice copy
 or cleanup call. A [leaking constructor](../src/cmd/compile/internal/test/testdata/nogc/standalone/owner_escape.go)
 and caller-side escapes must fail to compile.
 
+## Bounded text and string maps on Linux/amd64
+
+These operations use ordinary Go syntax with compiler and runtime support
+in the standalone experiment. The [text fixture](../src/cmd/compile/internal/test/testdata/nogc/standalone/text.go)
+combines all of them. The application cannot import the underlying
+allocating implementations as general library functions.
+
+- A private `make(map[string]int64)` uses [region storage](../src/runtime/nogccollections_linux_amd64.go).
+  Each entry stores the key length and up to 64 bytes, including embedded
+  zeroes. Lookups compare the complete key after hashing. Insertion over
+  the limit panics. Longer lookups miss and longer deletes do nothing.
+  Delete clears the copied key and recycles its index. Growth copies all
+  live key records before releasing the old table. Deterministic hashing
+  makes this unsuitable for adversarial input. Sharing and iteration
+  remain unsupported.
+- The [constructor pass](../src/cmd/compile/internal/walk/nogcowner.go)
+  recognizes a final `return string(b)` or a constant-bound view of a
+  freshly initialized local byte slice. No writable alias can survive.
+  The caller supplies the backing and retains the cleanup token. The
+  read-only view carries the same escape edges as the input. A direct
+  struct literal can instead contain two to four independent byte slices
+  and scalar fields. Each slice must use a distinct int parameter once,
+  in parameter order, with no omitted or nil backing. Arguments after
+  the first length must be plain names or literals. An escaping field
+  disqualifies the transfer.
+- The [text pass](../src/cmd/compile/internal/walk/nogctext.go) lowers
+  direct `strconv.Itoa` and `strconv.FormatInt` calls to a signed formatter
+  using up to 65 bytes of stack scratch. Bases 2 through 36 work,
+  including the minimum int64. A private zero-value `bytes.Buffer` or
+  `strings.Builder` gets 4,096 stack bytes and a two-byte cursor.
+  The supported methods are Write, WriteString, WriteByte, Len, Reset
+  and String. Writes past capacity panic. String snapshots the live
+  prefix into separate storage so Reset and later writes cannot change it.
+  The proof rejects aliases, pointer publication and unsupported methods.
+- There are still four region sites per frame, shared by maps, slice
+  backings and snapshots. An extra site that still needs a heap call
+  fails the linker audit. The standalone tool version includes
+  `nogctext=1` to distinguish cached packages.
+
+The audit compared complete output with ordinary Go, with and without
+application inlining. It checked the unstripped binaries with nm and
+objdump, then ran the stripped executable and enforced an 80 KiB limit.
+The release file was **53,372 bytes**. The instrumented runs both reported
+
+```text
+collections grows=0 deletes=100000 reused=100000 rehashes=7
+nogcstats slots=17 releases=17 mmap=4 hits=2 returns=5 munmap=4 peak=393216 live=0 cached=0
+```
+
+Escaping constructor results, a published map or builder and Buffer.Bytes
+were rejected. Oversized keys, buffer overflow and an illegal base all
+exited with status 2 and a zero balance. These counters measure outstanding
+region capacity after cleanup. They do not measure RSS.
+
 ## Reviewed standard library operations
 
 The Linux/amd64 standalone application can use the following operations
-from the actual standard library sources. These packages also contain
+from the standard library. The [bounded text operations](#bounded-text-and-string-maps-on-linuxamd64)
+use specialized lowering. The other functions use standard library code.
+These packages also contain
 code that requires initialization, allocation or runtime services.
 Admission is per object, even for calls that would be inlined away.
 
 | Package | Reviewed operations | Example outside this subset |
 | --- | --- | --- |
-| `bytes` | `Equal`, `HasPrefix`, `HasSuffix`, `CutPrefix`, `CutSuffix` | Buffer growth, error globals |
-| `strings` | `HasPrefix`, `HasSuffix`, `CutPrefix`, `CutSuffix` | `Clone` and builders |
+| `bytes` | `Equal`, `HasPrefix`, `HasSuffix`, `CutPrefix`, `CutSuffix`, bounded Buffer | Buffer growth, error globals |
+| `strings` | `HasPrefix`, `HasSuffix`, `CutPrefix`, `CutSuffix`, bounded Builder | `Clone` and Grow |
 | `encoding/binary` | `BigEndian` and `LittleEndian` with `Uint16/32/64` and `PutUint16/32/64` | Reflection, interfaces and appending writes |
 | `net/http` | `StatusText` and constants | `ListenAndServe`, clients and transports |
 | `math` | `Abs`, `Float64bits`, `Float64frombits`, `Signbit`, `IsInf`, `IsNaN` | Functions using CPU dispatch state |
 | `unicode/utf8` | `RuneStart`, `RuneLen`, `ValidRune`, `DecodeRune`, `DecodeLastRune`, both string decoders and `EncodeRune` | `AppendRune` |
-| `strconv` | `FormatBool`, which returns one of two constant strings | Allocating integer formats and parsing error paths |
+| `strconv` | `FormatBool`, direct `Itoa` and `FormatInt` | `FormatUint` and parsing error paths |
 
 Constants from these packages are also accepted. Prefix and suffix cuts
 return views of the input. They confer no extra lifetime on its storage.
@@ -739,7 +796,7 @@ The runtime checks the actual function entry and its compiler flag.
 The object writer separates certified and uncertified copies of inlined
 closures even when their machine code is identical. Their captured
 handlers may differ. The processheap tool version includes
-`httpownership=3` for cache separation on this release branch. The
+`httpownership=4` for cache separation on this release branch. The
 ordinary release tool ID is unchanged.
 
 The [HTTP/1 server](../src/net/http/requestslots_linux_amd64.go) uses
@@ -759,8 +816,10 @@ user code. The heap slot can then live indefinitely. This speculative
 allocation may cost more than the original path for a mux with many
 unproven requests. The fallback is deliberate.
 
-Only bodyless GET and HEAD requests with at most eight input keys can
-qualify. On plain TCP with default context and connection hooks, the
+The server accepts bodyless GET and HEAD requests as well as
+[bounded POST](#bounded-post-and-json-decoding) for reuse. All three
+require at most eight input keys. On plain TCP with default context
+and connection hooks, the
 server may postpone creating a cancellation context and starting the
 disconnect reader. A proven handler cannot observe either. Other
 handlers get both before dispatch. The private Set binding is restored
@@ -970,16 +1029,167 @@ safe for indefinitely running services. Connection churn, retained
 strings, other handlers, larger inputs and fallback paths can still
 grow the process-lifetime heap.
 
+### Bounded POST and JSON decoding
+
+**Median final RSS fell from 303.41 to 7.74 MiB at 100,000 POSTs.**
+At a million POSTs the median was 7.96 MiB. Every regular POST reply
+matched the stock Go 1.27.5 reference byte for byte. This is the Linux/amd64
+processheap experiment. The [standalone text fixture](#bounded-text-and-string-maps-on-linuxamd64)
+has a different runtime and does not serve this API.
+
+![Server memory during bounded JSON POSTs](nogc-api.svg)
+
+#### Which requests qualify
+
+The [compiler proof](../src/cmd/compile/internal/escape/httpdecode.go)
+recognizes the following pattern from the [API fixture](../misc/nogc/api/main.go).
+
+```go
+var v item
+if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&v); err != nil {
+    w.WriteHeader(http.StatusBadRequest)
+    return
+}
+v.ID = r.PathValue("id")
+json.NewEncoder(w).Encode(v)
+```
+
+- The limit must be a positive constant up to 64 KiB. The destination
+  must be a local, method-free record of at most 256 bytes with exported
+  builtin string, int or bool fields. The proof checks every reference.
+  It permits zero initialization, that single address use, direct field
+  writes and immediate encoding by value. Publishing a field, address,
+  reader or decoder, capturing a variable, using a custom codec or passing
+  the value to an unknown helper fails the proof.
+- On plain HTTP/1 TCP with default hooks, the [server](../src/net/http/requestslots_linux_amd64.go)
+  can reuse a typed body, LimitedReader and MaxBytesReader in the same
+  slot as the headers. A positive Content-Length up to 64 KiB is required.
+  Expect, chunked framing, larger bodies and unproven targets keep the
+  ordinary request lifetime. Dispatch restores the EOF watcher for an
+  unproven handler. A failed or aborted request cannot return a slot
+  before normal response completion.
+- The [JSON bridge](../src/encoding/json/httpencode_linux_amd64.go)
+  copies the initial record into a typed temporary and copies it back
+  after Decode, preserving partial assignment on errors. Successful
+  calls recycle the record, the v1 wrapper and the jsontext streaming
+  decoder with its read buffer. The slot supplies 4 KiB of append-only
+  space for decoded strings. Excess values use ordinary storage.
+  Reset clears the borrowed bytes. Errors detach the string storage
+  and discard the failed decoder and temporary. Repeated bad requests,
+  large values and persistent fallback allocations can still grow RSS.
+
+#### Release measurements
+
+The [27 trials](nogc-post.csv) cover 10,800,000 successful exchanges. Each trial
+kept its server running between samples. The [driver](../misc/nogc/load/main.go)
+used 16 local clients and sampled server RSS via /proc/PID/smaps_rollup
+before traffic and after each tenth. The eight regular POST cases
+exercise different paths, JSON strings and HTML escaping. Their entire
+wire images, including Date and header order, must match a concurrently
+sampled stock response for the same case. The separate post-unique
+control verifies each expected body byte and compares status and headers
+against an equal-length stock template. It uses a different tag on every
+request. The rotating control opens a new connection every ten requests.
+
+The rows show independent medians of three trials per metric, except
+for the single rotation and unique-tag controls. The 100,000-request
+trials rotated the order of the three builds. For the million-request
+pairs the updated server ran first. GC counts are server gctrace lines.
+Previous means d0dcfd6. The earlier 303.22 MiB result also measured
+100,000 POSTs. There was no million-POST baseline for that revision.
+
+| Requests | Build | ops/s | p50 µs | p99 µs | p99.9 µs | Final RSS MiB | GC |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100,000 POST 200 | Go 1.27.5 | 121,999 | 93.009 | 574.182 | 1,474.149 | 13.67 | 117 |
+| 100,000 POST 200 | Previous | 126,828 | 97.505 | 409.687 | 1,129.255 | 303.41 | 0 |
+| 100,000 POST 200 | Updated | 117,729 | 109.823 | 502.593 | 2,621.375 | 7.74 | 0 |
+| 100,000 GET mixed | Go 1.27.5 | 130,371 | 96.885 | 565.789 | 1,588.901 | 13.88 | 89 |
+| 100,000 GET mixed | Previous | 137,150 | 104.292 | 331.250 | 723.309 | 7.66 | 0 |
+| 100,000 GET mixed | Updated | 133,615 | 98.111 | 411.995 | 3,596.547 | 7.70 | 0 |
+| 1,000,000 POST 200 | Go 1.27.5 | 137,350 | 89.263 | 572.794 | 1,598.896 | 13.75 | 1,212 |
+| 1,000,000 POST 200 | Updated | 149,117 | 94.331 | 318.882 | 1,324.330 | 7.96 | 0 |
+| 1,000,000 POST, 100,000 connections | Updated | 135,413 | 97.870 | 443.666 | 1,514.924 | 10.16 | 0 |
+| 1,000,000 POST, unique tags | Updated | 158,930 | 88.933 | 287.309 | 871.195 | 7.96 | 0 |
+
+The new server used 97.45% less resident memory than d0dcfd6 in the
+short POST comparison, but throughput fell 7.17% and p99.9 rose from
+1.13 to 2.62 ms. Mixed GET throughput fell 2.58% and its p99.9 also
+increased. At one million POSTs the updated build delivered 8.57% more
+requests per second than stock Go with a higher median latency and
+lower p99 and p99.9. Small samples and local scheduling limit these
+comparisons. The data do not establish a general speedup.
+
+At one million regular POSTs, final RSS across the three updated runs
+ranged from 7,896 to 8,212 KiB. Median RSS stayed at 8,156 KiB from
+300,000 onward. One trial gained 12 KiB after the halfway point.
+Rotating connections added 36 KiB over the last half. All updated
+release samples stayed below 15 MiB.
+
+A separate processheapstats run matched one million replies. It reported
+999,984 reuses, 16 cold requests, zero dispatch fallbacks, one million
+snapshots, zero raw arena loans and NumGC zero. Between 500,000 and
+1,000,000 requests, Mallocs rose from 1,627 to 1,647 and HeapAlloc from
+720,944 to 722,704 bytes. This includes runtime activity. The sample
+plateau does not prove a permanent memory bound. The stripped API server
+was 6,385,824 bytes. The 80 KiB limit applies only to the standalone
+example.
+
+#### Regression checks and reproduction
+
+The normal bootstrap used Go 1.26.12. The processheap self-build
+recompiled 230 packages and produced byte-identical compilers.
+The short JSON suites passed for encoding/json, v2, jsontext and
+internal/jsonopts. All 22 HTTP ownership tests passed five times in
+both processheap and a race-enabled ordinary runtime. The latter is
+necessary because processheap excludes cgo. An additional race build
+matched 100,000 POSTs across 10,000 TCP connections with no race report.
+The [POST tests](../src/net/http/requestjson_linux_amd64_test.go) cover
+retained strings and readers, changes of handler, early rejection,
+duplicate fields, partial errors, over-limit input and chunked fallback.
+
+The ordinary short net/http run passed 624 active top-level tests.
+The race run with ownership checks passed 646. Processheap passed
+621 of 624 upstream tests and its additional snapshot test. The two
+transport leak checks failed again and TestTransportGCRequest timed out
+separately. See the [regression breakdown](#go-regression-checks).
+
+Run from the root of a bootstrapped checkout. Set STOCK_GO to the
+official Go 1.27.5 executable. Use a separate checkout at d0dcfd6 for
+the previous server. Repeat the regular trials three times for medians.
+
+```sh
+export GOMAXPROCS=8 CGO_ENABLED=0 GOTOOLCHAIN=local GOEXPERIMENT=
+out=$(mktemp -d)
+src=misc/nogc/api/main.go
+dir=src/cmd/compile/internal/test/testdata/nogc
+"$STOCK_GO" build -trimpath -ldflags="-s -w" -o "$out/stock" "$src"
+bin/go build -o "$out/load" misc/nogc/load/main.go
+GOEXPERIMENT=processheap bin/go build -trimpath -ldflags="-s -w" -o "$out/api" "$src"
+GOEXPERIMENT=processheap bin/go build -trimpath -tags=processheapstats -gcflags=-d=httpownership=1 -o "$out/stats" "$src"
+for server in api stock; do
+    for mode in post mixed; do
+        "$out/load" -reference "$out/stock" -server "$out/$server" -api "$mode" -n=100000
+    done
+    "$out/load" -reference "$out/stock" -server "$out/$server" -api post -n=1000000
+done
+"$out/load" -reference "$out/stock" -server "$out/api" -api post -n=1000000 -reconnect=10
+"$out/load" -reference "$out/stock" -server "$out/api" -api post-unique -n=1000000
+"$out/load" -reference "$out/stock" -server "$out/stats" -api post -n=1000000
+sh "$dir/httpownership.sh"
+sh "$dir/processheap.sh"
+sh "$dir/audit.sh" --require-no-gc
+```
+
 ### Dynamic routes and JSON
 
-**The result depends on the handler.** With the same public fixture
+**Earlier results at d0dcfd6.** With the same public fixture
 token, router and local clients, the updated server ended 100,000 mixed
 GETs at 7.61 MiB and 100,000 POSTs at 303.22 MiB. Only the GETs used
-the private request path. The POST workload still accumulates memory
+the private request path. That version accumulated POST data
 on the process-lifetime heap. These results concern processheap on
 Linux/amd64. The strict nogc executable has a different runtime.
 
-![Dynamic JSON route comparison](nogc-api.svg)
+![Earlier dynamic JSON route comparison](nogc-get.svg)
 
 #### Ownership boundary
 
@@ -1502,7 +1712,7 @@ suite skipped eight top-level tests. The additional processheap-only
 snapshot test passed and is excluded from the upstream denominator.
 TestTransportPersistConnLeakNeverIdle and
 TestTransportPersistConnContextLeakMaxConnsPerHost failed.
-TestTransportGCRequest timed out in a separate 10-second run.
+TestTransportGCRequest timed out in a separate 8-second run.
 The [self-build check](../src/cmd/compile/internal/test/testdata/nogc/processheap.sh)
 rebuilt 230 packages and compared both compilers byte for byte.
 The standalone audit passed with --require-no-gc.
