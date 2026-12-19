@@ -229,6 +229,12 @@ func (versionFlag) Set(s string) error {
 	// build ID of the binary, so that if the compiler is changed and
 	// rebuilt, we notice and rebuild all packages.
 	if s == "full" {
+		// Release tools share the upstream version. Separate packages
+		// built before the HTTP proof and its closure identity rule.
+		// Keep this independent of the bootstrap compiler's build ID.
+		if buildcfg.Experiment.ProcessHeap {
+			p += " httpownership=1"
+		}
 		if strings.Contains(buildcfg.Version, "devel") {
 			p += " buildID=" + buildID
 		}

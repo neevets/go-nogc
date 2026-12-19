@@ -7,6 +7,7 @@ package ir
 import (
 	"cmd/compile/internal/base"
 	"cmd/internal/obj"
+	"internal/abi"
 )
 
 // InitLSym defines f's obj.LSym and initializes it based on the
@@ -75,4 +76,7 @@ func setupTextLSym(f *Func, flag int) {
 	}
 
 	base.Ctxt.InitTextSym(f.LSym, flag, f.Pos())
+	if f.flags&funcHTTPPrivate != 0 {
+		f.LSym.Func().FuncFlag |= abi.FuncFlagHTTPPrivate
+	}
 }

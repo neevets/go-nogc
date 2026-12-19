@@ -131,6 +131,7 @@ func Funcs(all []*ir.Func) {
 	ir.VisitFuncsBottomUp(all, func(list []*ir.Func, recursive bool) {
 		Batch(list, reassignOracles)
 	})
+	checkHTTPHandlers(all, reassignOracles)
 }
 
 // Batch performs escape analysis on a minimal batch of

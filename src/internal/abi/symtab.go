@@ -57,6 +57,10 @@ const (
 
 	// FuncFlagAsm indicates that a function was implemented in assembly.
 	FuncFlagAsm
+
+	// FuncFlagHTTPPrivate certifies the exact HandlerFunc entry point
+	// checked by the compiler's HTTP ownership pass.
+	FuncFlagHTTPPrivate
 )
 
 // A FuncID identifies particular functions that need to be treated

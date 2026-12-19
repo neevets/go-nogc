@@ -433,6 +433,12 @@ func (w *writer) Hash(s *LSym) {
 // TODO: instead of duplicating them, have the compiler decide where symbols go.
 func contentHashSection(s *LSym) byte {
 	if s.Type == objabi.STEXT {
+		// Inlined closures can have identical code but different proofs
+		// about captured handlers. Keep the two classes disjoint even
+		// after TrimInlineHash removes the call-site suffix.
+		if f := s.Func(); f != nil && f.FuncFlag&abi.FuncFlagHTTPPrivate != 0 {
+			return 'H'
+		}
 		return 't'
 	}
 	if s.Type == objabi.STEXTFIPS {

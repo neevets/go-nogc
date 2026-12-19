@@ -6,6 +6,7 @@ package obj
 
 import (
 	"bytes"
+	"internal/abi"
 	"internal/testenv"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"unsafe"
 
 	"cmd/internal/goobj"
+	"cmd/internal/objabi"
 	"cmd/internal/sys"
 )
 
@@ -34,6 +36,21 @@ func TestContentHash64(t *testing.T) {
 	h3 := contentHash64(s3)
 	if h1 != h3 {
 		t.Errorf("contentHash64(s1)=%x, contentHash64(s3)=%x, expect equal", h1, h3)
+	}
+}
+
+func TestContentHashHTTPPrivate(t *testing.T) {
+	w := &writer{}
+	s := &LSym{Name: "handler.func1#0123456789ab#", Type: objabi.STEXT, P: []byte{1, 2, 3}}
+	f := s.NewFuncInfo()
+	ordinary := w.contentHash(s)
+	s.Name = "handler.func1#123456789abc#"
+	if w.contentHash(s) != ordinary {
+		t.Fatal("inline suffix prevents combining equivalent closures")
+	}
+	f.FuncFlag |= abi.FuncFlagHTTPPrivate
+	if w.contentHash(s) == ordinary {
+		t.Fatal("closures with different request lifetimes must not merge")
 	}
 }
 
