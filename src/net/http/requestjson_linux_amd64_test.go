@@ -165,3 +165,202 @@ func TestHTTPPrivateWildcardReset(t *testing.T) {
 		}
 	}
 }
+
+func privateJSONPost(w ResponseWriter, r *Request) {
+	var v privateJSONItem
+	if err := json.NewDecoder(MaxBytesReader(w, r.Body, 96)).Decode(&v); err != nil {
+		w.WriteHeader(StatusBadRequest)
+		return
+	}
+	v.ID = r.PathValue("id")
+	json.NewEncoder(w).Encode(v)
+}
+
+func TestHTTPPrivatePOST(t *testing.T) {
+	if p, s := handlerProof(privateJSONPost); !p || !s {
+		t.Fatalf("POST proof = %v, %v", p, s)
+	}
+	var kept privateJSONItem
+	var reader io.ReadCloser
+	var ptr *privateJSONItem
+	for name, h := range map[string]HandlerFunc{
+		"keep reader": func(w ResponseWriter, r *Request) { reader = MaxBytesReader(w, r.Body, 96) },
+		"keep value": func(w ResponseWriter, r *Request) {
+			var v privateJSONItem
+			json.NewDecoder(MaxBytesReader(w, r.Body, 96)).Decode(&v)
+			kept = v
+		},
+		"keep pointer": func(w ResponseWriter, r *Request) {
+			var v privateJSONItem
+			json.NewDecoder(MaxBytesReader(w, r.Body, 96)).Decode(&v)
+			ptr = &v
+		},
+		"large limit": func(w ResponseWriter, r *Request) {
+			var v privateJSONItem
+			json.NewDecoder(MaxBytesReader(w, r.Body, 65537)).Decode(&v)
+		},
+		"custom": func(w ResponseWriter, r *Request) {
+			var v privateMarshaler
+			json.NewDecoder(MaxBytesReader(w, r.Body, 96)).Decode(&v)
+		},
+	} {
+		if p, _ := handlerProof(h); p {
+			t.Errorf("%s unexpectedly private", name)
+		}
+	}
+	_, _, _ = kept, reader, ptr
+	mux := NewServeMux()
+	mux.HandleFunc("POST /item/{id}", privateJSONPost)
+	c, b := testRequests(t, mux)
+	before := slotReuses.Load()
+	for i := range 160 {
+		name := fmt.Sprintf("name-%06d", i)
+		data := fmt.Sprintf(`{"name":"%s","size":"42","valid":true}`, name)
+		status := 200
+		switch i {
+		case 12:
+			data = `{"name":`
+			status = 400
+		case 64:
+			data = `{"name":true}`
+			status = 400
+		case 72:
+			data = ""
+			status = 400
+		}
+		if _, err := fmt.Fprintf(c, "POST /item/%d HTTP/1.1\r\nHost: local\r\nContent-Length: %d\r\n\r\n%s", i, len(data), data); err != nil {
+			t.Fatal(err)
+		}
+		res, err := ReadResponse(b, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		want, _ := json.Marshal(privateJSONItem{fmt.Sprint(i), name, 42, true})
+		if err != nil || res.StatusCode != status || status == 200 && string(got) != string(want)+"\n" {
+			t.Fatalf("request %d got %d %q %v", i, res.StatusCode, got, err)
+		}
+	}
+	if slotReuses.Load()-before < 155 {
+		t.Fatal("no POST reuse")
+	}
+	// Unbounded framing must retain standard semantics and lose the slot.
+	miss := slotFallbacks.Load()
+	fmt.Fprint(c, "POST /item/chunk HTTP/1.1\r\nHost: local\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n")
+	res, err := ReadResponse(b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || slotFallbacks.Load() == miss {
+		t.Fatal("chunked request bypassed fallback")
+	}
+}
+
+func TestHTTPPrivatePOSTFallback(t *testing.T) {
+	ch := make(chan *Request, 1)
+	mux := NewServeMux()
+	mux.HandleFunc("/item/{id}", privateJSONPost)
+	mux.HandleFunc("/keep", func(w ResponseWriter, r *Request) { ch <- r; io.Copy(io.Discard, r.Body) })
+	c, b := testRequests(t, mux)
+	for _, path := range []string{"item/a", "keep", "item/b", "item/c"} {
+		fmt.Fprintf(c, "POST /%s HTTP/1.1\r\nHost: local\r\nX-Name: %s\r\nContent-Length: 2\r\n\r\n{}", path, path)
+		res, err := ReadResponse(b, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+	}
+	r := <-ch
+	if r.URL.Path != "/keep" || r.Header.Get("X-Name") != "keep" {
+		t.Fatal("retained request overwritten")
+	}
+	if _, err := r.Body.Read(make([]byte, 1)); err != ErrBodyReadAfterClose {
+		t.Fatalf("retained body read returned %v", err)
+	}
+	large := strings.Repeat("x", 130)
+	fmt.Fprintf(c, "POST /item/end HTTP/1.1\r\nHost: local\r\nContent-Length: %d\r\n\r\n%s", len(large)+2, "\""+large+"\"")
+	res, err := ReadResponse(b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 400 || !res.Close {
+		t.Fatal("body limit did not close the connection")
+	}
+}
+
+// Exercise multiple routes on the same connection. The first handler
+// publishes just one string. The request itself remains a local.
+func TestHTTPPrivatePOSTStrings(t *testing.T) {
+	held := make(chan string, 1)
+	keep := HandlerFunc(func(w ResponseWriter, r *Request) {
+		var v privateJSONItem
+		json.NewDecoder(MaxBytesReader(w, r.Body, 8192)).Decode(&v)
+		held <- v.Name
+	})
+	normal := HandlerFunc(func(w ResponseWriter, r *Request) {
+		var v privateJSONItem
+		if err := json.NewDecoder(MaxBytesReader(w, r.Body, 8192)).Decode(&v); err != nil {
+			w.WriteHeader(400)
+		}
+		json.NewEncoder(w).Encode(v)
+	})
+	if p, _ := handlerProof(keep); p {
+		t.Fatal("published string authorized slot reuse")
+	}
+	if p, _ := handlerProof(normal); !p {
+		t.Fatal("private decoder rejected")
+	}
+	mux := NewServeMux()
+	mux.HandleFunc("/keep", keep)
+	mux.HandleFunc("/post", normal)
+	mux.HandleFunc("/deny", func(w ResponseWriter, r *Request) { w.WriteHeader(401) })
+	c, b := testRequests(t, mux)
+	exchange := func(path, body string, status int, want string) {
+		t.Helper()
+		if _, err := fmt.Fprintf(c, "POST /%s HTTP/1.1\r\nHost: local\r\nContent-Length: %d\r\n\r\n%s", path, len(body), body); err != nil {
+			t.Fatal(err)
+		}
+		res, err := ReadResponse(b, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != status || string(got) != want {
+			t.Fatalf("%s got %d %q %v, want %d %q", path, res.StatusCode, got, err, status, want)
+		}
+	}
+	exchange("post", "{}", 200, `{"id":"","name":"","size":"0","valid":false}`+"\n")
+	exchange("keep", `{"name":"original"}`, 200, "")
+	for i := range 64 {
+		data := fmt.Sprintf(`{"name":"a","name":"unique-%06d\u03c0","size":"42"}`, i)
+		switch i {
+		case 3:
+			exchange("deny", data, 401, "")
+		case 8:
+			data = `{"name":"` + strings.Repeat("x", 5100) + `"}`
+		case 9:
+			data = `{"name":"partial","valid":42}`
+		case 10:
+			data = `{"name":"first"} {"name":"second"}`
+		}
+		var want privateJSONItem
+		status := 200
+		if err := json.NewDecoder(strings.NewReader(data)).Decode(&want); err != nil {
+			status = 400
+		}
+		wire, err := json.Marshal(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exchange("post", data, status, string(wire)+"\n")
+	}
+	if s := <-held; s != "original" {
+		t.Fatalf("published string changed to %q", s)
+	}
+}

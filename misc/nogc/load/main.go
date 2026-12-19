@@ -26,7 +26,7 @@ import (
 )
 
 var (
-	api       = flag.String("api", "", "exercise the JSON fixture: allowed, denied, mixed or post")
+	api       = flag.String("api", "", "exercise the JSON fixture: allowed, denied, mixed, post or post-unique")
 	accessLog = flag.String("accesslog", "", "create and verify a new http-echo access log file")
 	server    = flag.String("server", "", "executable under test")
 	reference = flag.String("reference", "", "ordinary Go reference executable")
@@ -179,12 +179,17 @@ var answers = []string{"P\n", "A\n", "-\n", "P\n", "-\n", "A\n"}
 // reply, including the Date header, with the ordinary Go server.
 type apiCase struct{ req, status, body string }
 
+const uniqueTag = "tag-0000000000000000000"
+
 func apiCases(mode string) []apiCase {
 	var cases []apiCase
 	for i, id := range []string{"1", "two", "item-003", "four", "55", "six", "seven", "last"} {
 		tag := "tag-" + id
 		if i%3 == 0 {
 			tag += "<&>"
+		}
+		if mode == "post-unique" {
+			tag = uniqueTag
 		}
 		// Keep the oracle independent of encoding/json in the measured build.
 		escaped := strings.ReplaceAll(tag, "<&>", `\u003c\u0026\u003e`)
@@ -202,7 +207,7 @@ func apiCases(mode string) []apiCase {
 				}
 				status, reply = "401 Unauthorized", `{"error":"unauthorized"}`
 			}
-		case "post":
+		case "post", "post-unique":
 			method = "POST"
 			body = `{"tag":"` + tag + `","active":true}`
 			auth += "Content-Type: application/json\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\n"
@@ -401,14 +406,30 @@ func main() {
 					if *alternate || len(cases) > 0 {
 						k = (i + seq) % len(req)
 					}
+					request := req[k]
+					var expected string
+					if *api == "post-unique" {
+						// Fixed width preserves both Content-Length headers.
+						tag := fmt.Sprintf("tag-%019d", j+1)
+						request = []byte(strings.ReplaceAll(cases[k].req, uniqueTag, tag))
+						expected = strings.ReplaceAll(cases[k].body, uniqueTag, tag)
+					}
 					t := time.Now()
 					if *reconnect > 0 && seq > 0 && seq%*reconnect == 0 {
 						check(c.Close())
 						c = dial(p)
 						workers[i] = c
 					}
-					wire := c.exchange(req[k])
+					wire := c.exchange(request)
 					times[j] = time.Since(t).Nanoseconds()
+					if expected != "" {
+						// Verify all body bytes before matching the status and
+						// headers against the same-length reference template.
+						if !strings.HasSuffix(wire, expected) {
+							panic(wire)
+						}
+						wire = wire[:len(wire)-len(expected)] + cases[k].body
+					}
 					seen[i][response{k, wire}]++
 				}
 			})

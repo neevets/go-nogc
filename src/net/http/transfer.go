@@ -497,6 +497,20 @@ func suppressedHeaders(status int) []string {
 
 // msg is *Request or *Response.
 func readTransfer(msg any, r *bufio.Reader, maxTrailerHeaders int64) (err error) {
+	return readTransferInto(msg, r, maxTrailerHeaders, nil)
+}
+
+const privateBodyLimit = 64 << 10
+
+// All three readers have the same lifetime as the typed request slot.
+type requestPayload struct {
+	body    body
+	limited io.LimitedReader
+	capped  maxBytesReader
+	text    []byte
+}
+
+func readTransferInto(msg any, r *bufio.Reader, maxTrailerHeaders int64, slot *requestSlot) (err error) {
 	t := &transferReader{RequestMethod: "GET"}
 
 	// Unify input
@@ -578,7 +592,17 @@ func readTransfer(msg any, r *bufio.Reader, maxTrailerHeaders int64) (err error)
 	case realLength == 0:
 		t.Body = NoBody
 	case realLength > 0:
-		t.Body = &body{src: io.LimitReader(r, realLength), closing: t.Close}
+		if useRequestSlots && slot != nil && realLength <= privateBodyLimit && slot.req.Method == "POST" {
+			if slot.payload == nil {
+				slot.payload = new(requestPayload)
+			}
+			p := slot.payload
+			p.limited = io.LimitedReader{R: r, N: realLength}
+			p.body.src, p.body.closing = &p.limited, t.Close
+			t.Body = &p.body
+		} else {
+			t.Body = &body{src: io.LimitReader(r, realLength), closing: t.Close}
+		}
 	default:
 		// realLength < 0, i.e. "Content-Length" not mentioned in header
 		if t.Close {

@@ -912,6 +912,11 @@ func TryInlineCall(callerfn *ir.Func, call *ir.CallExpr, bigCaller bool, profile
 	}
 
 	if fn := inlCallee(callerfn, call.Fun, profile, false); fn != nil && typecheck.HaveInlineBody(fn) {
+		// Keep the checked body limit visible to the HTTP ownership pass.
+		if (buildcfg.Experiment.ProcessHeap || base.Flag.Race && base.Debug.HTTPOwnership != 0) &&
+			fn.Sym() != nil && fn.Sym().Pkg != nil && fn.Sym().Name == "MaxBytesReader" && fn.Sym().Pkg.Path == "net/http" {
+			return nil
+		}
 		return mkinlcall(callerfn, call, fn, bigCaller, closureCalledOnce, profile)
 	}
 	return nil

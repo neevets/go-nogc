@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unsafe"
 
 	"encoding/json/internal"
 	"encoding/json/internal/jsonflags"
@@ -294,6 +295,15 @@ func makeStringArshaler(t reflect.Type) *arshaler {
 				if err != nil {
 					return newUnmarshalErrorAfter(dec, t, err)
 				}
+			}
+			// This option is restricted to flat scalar records that can
+			// only be re-encoded synchronously. The HTTP slot owns the
+			// copy until the response finishes, independent of ReadValue.
+			if text := uo.HTTPText; text != nil && len(val) > 0 && len(val) <= cap(*text)-len(*text) {
+				start := len(*text)
+				*text = append(*text, val...)
+				va.SetString(unsafe.String(&(*text)[start], len(val)))
+				return nil
 			}
 			if xd.StringCache == nil {
 				xd.StringCache = new(stringCache)

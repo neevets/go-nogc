@@ -85,6 +85,7 @@ func (p *httpProof) prove(fn *ir.Func) bool {
 		return false
 	}
 	u := httpUses{proof: p, fn: fn, r: r, w: w}
+	u.findHTTPDecode()
 	if u.unsafe(fn) {
 		return false
 	}
@@ -126,6 +127,7 @@ type httpUses struct {
 	path      []ir.Node
 	logs      []*ir.CallExpr
 	jsonCalls []*ir.CallExpr
+	input     *httpDecodePlan
 	adapters  []*ir.Name
 }
 
@@ -196,6 +198,8 @@ func (u *httpUses) request(n ir.Node) bool {
 		}
 		next := u.parent(2)
 		switch x.Sel.Name {
+		case "Body":
+			return u.input != nil && u.input.limit == next && u.input.limit.Args[1] == x
 		case "Header":
 			return httpMethod(next, x, "Get") && (!u.proof.text || u.consumedString(2))
 		case "URL":
@@ -233,6 +237,9 @@ func (u *httpUses) writer(n ir.Node) bool {
 			return httpMethod(next, c, "Set") || httpMethod(next, c, "Get")
 		}
 	case *ir.CallExpr:
+		if u.input != nil && u.input.limit == x && x.Args[0] == n {
+			return true
+		}
 		return len(x.Args) == 2 && x.Args[0] == n && u.proof.forwards(u.fn, x)
 	case *ir.ConvExpr:
 		// A stored encoder could retain the writer past the response.

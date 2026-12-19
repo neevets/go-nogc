@@ -57,6 +57,9 @@ func (u *httpUses) consumedString(depth int) bool {
 		return false
 	}
 	switch x := u.parent(depth + 1).(type) {
+	case *ir.AssignStmt:
+		sel, ok := x.X.(*ir.SelectorExpr)
+		return ok && u.input != nil && sel.X == u.input.dst && x.Y == value && x.Op() == ir.OAS
 	case *ir.BinaryExpr:
 		return (x.Op() == ir.OEQ || x.Op() == ir.ONE) && (x.X == value || x.Y == value) && x.X.Type().IsString() && x.Y.Type().IsString()
 	case *ir.UnaryExpr:
@@ -118,12 +121,18 @@ func (u *httpUses) httpJSON(c *ir.CallExpr) bool {
 	if !ok || box.Op() != ir.OCONVIFACE || !box.Implicit() || !box.Type().IsEmptyInterface() {
 		return false
 	}
+	if u.input != nil && box.X == u.input.dst {
+		return true
+	}
 	lit, ok := box.X.(*ir.CompLitExpr)
 	if !ok || lit.Op() != ir.OSTRUCTLIT {
 		return false
 	}
-	t := lit.Type()
-	if t.HasShape() || len(t.Methods()) != 0 || t.Size() > 256 || t.Size() == 0 {
+	return httpScalarRecord(lit.Type())
+}
+
+func httpScalarRecord(t *types.Type) bool {
+	if !t.IsStruct() || t.HasShape() || len(t.Methods()) != 0 || t.Size() > 256 || t.Size() == 0 {
 		return false
 	}
 	for _, f := range t.Fields() {
@@ -140,6 +149,9 @@ func (u *httpUses) httpJSON(c *ir.CallExpr) bool {
 }
 
 func (u *httpUses) lowerHTTPJSON() {
+	if u.input != nil {
+		u.input.lower()
+	}
 	for _, c := range u.jsonCalls {
 		// httpEncode copies the entire value before entering the encoder. It
 		// never stores the temporary interface or passes it to arbitrary code.

@@ -44,7 +44,7 @@ func get(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(item{r.PathValue("id"), r.Header.Get("X-Tag"), true})
 }
 
-// Exercise the ordinary fallback for a handler reading a request body.
+// Read a bounded body into a local scalar record.
 func post(w http.ResponseWriter, r *http.Request) {
 	var v item
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&v); err != nil {

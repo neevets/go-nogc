@@ -8,6 +8,7 @@ package http
 
 import (
 	"context"
+	"io"
 	"net"
 	"reflect"
 	"sync"
@@ -144,15 +145,47 @@ func (a *requestSlots) take(server *Server) *requestSlot {
 	return a.slot
 }
 
-// For native, bodyless TCP requests with the default context chain,
+// Only a known-length POST backed by our own body can postpone the
+// reader callback. Expect, chunked framing and larger bodies stay ordinary.
+func (a *requestSlots) eligible(r *Request) bool {
+	if r.Method == "POST" {
+		return a.slot != nil && a.slot.payload != nil && r.Body == &a.slot.payload.body && r.ContentLength > 0 && r.ContentLength <= privateBodyLimit && len(r.TransferEncoding) == 0 && r.Header.get("Expect") == ""
+	}
+	return (r.Method == "GET" || r.Method == "HEAD") && r.Body == NoBody
+}
+
+// The private decoder appends to this slice. No reuse within a
+// request, even on a nested decode. Large values use immutable storage.
+func privateJSONText() *[]byte {
+	s := (*requestSlot)(httpPrivateSlot())
+	if s == nil || s.payload == nil || s.req.Body != &s.payload.body {
+		return nil
+	}
+	if s.payload.text == nil {
+		s.payload.text = make([]byte, 0, 4096)
+	}
+	return &s.payload.text
+}
+
+// Called only for a proven single synchronous Decode. The same function
+// might also be invoked outside ServeHTTP, so check the actual reader.
+func privateMaxBytesReader(w ResponseWriter, r io.ReadCloser, n int64) io.ReadCloser {
+	s := (*requestSlot)(httpPrivateSlot())
+	if s != nil && s.payload != nil && r == &s.payload.body && n >= 0 && n <= privateBodyLimit {
+		s.payload.capped = maxBytesReader{w: w, r: r, i: n, n: n}
+		return &s.payload.capped
+	}
+	return MaxBytesReader(w, r, n)
+}
+
+// For native TCP requests with the default context chain,
 // postpone installing the disconnect watcher until dispatch. Proven
 // handlers cannot observe Request.Context or ResponseWriter.CloseNotify.
 // The next keep-alive read still observes a disconnect or pipelined input.
 func (a *requestSlots) deferWatch(c *conn, r *Request) bool {
 	_, tcp := c.rwc.(*net.TCPConn)
 	a.plain = a.slot != nil && tcp && c.server.BaseContext == nil && c.server.ConnContext == nil &&
-		c.server.ConnState == nil && (r.Method == "GET" || r.Method == "HEAD") &&
-		r.Body == NoBody && r.RequestURI != "*" && r.Header.get("Expect") == "" && !r.isH2Upgrade()
+		c.server.ConnState == nil && a.eligible(r) && r.RequestURI != "*" && r.Header.get("Expect") == "" && !r.isH2Upgrade()
 	return a.plain
 }
 
@@ -176,11 +209,15 @@ func (a *requestSlots) serve(s *Server, w *response) {
 	// URL, map, value slices or writer retained by arbitrary code.
 	f, _ := h.(HandlerFunc)
 	private, text := handlerProof(f)
-	if !private || r.Body != NoBody || r.Method != "GET" && r.Method != "HEAD" || len(r.Header) > 8 {
+	if !private || !a.eligible(r) || r.Method == "POST" && !a.plain || len(r.Header) > 8 {
 		a.slot = nil
 		if a.plain {
 			r.ctx, w.cancelCtx = context.WithCancel(w.conn.connectionContext(r.ctx))
-			w.conn.r.startBackgroundRead()
+			if w.reqBody.bodyRemains() {
+				w.reqBody.registerOnHitEOF(w.conn.r.startBackgroundRead)
+			} else {
+				w.conn.r.startBackgroundRead()
+			}
 		}
 		if slotStats {
 			slotFallbacks.Add(1)
@@ -221,6 +258,11 @@ func (a *requestSlots) finish() {
 }
 
 func (s *requestSlot) reset() {
+	if s.payload != nil {
+		text := s.payload.text
+		clear(text)
+		*s.payload = requestPayload{text: text[:0]}
+	}
 	clear(s.in)
 	clear(s.out)
 	// Retain only small wildcard slices. Backtracking may have written

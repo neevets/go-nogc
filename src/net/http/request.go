@@ -1117,6 +1117,7 @@ type requestSlot struct {
 	in, out Header
 	text    *[1024]byte
 	log     *requestLog
+	payload *requestPayload
 	requestFields
 }
 
@@ -1243,7 +1244,7 @@ func readRequestInto(b *bufio.Reader, maxHeaders int64, slot *requestSlot) (req 
 
 	req.Close = shouldClose(req.ProtoMajor, req.ProtoMinor, req.Header, false)
 
-	err = readTransfer(req, b, maxHeaders)
+	err = readTransferInto(req, b, maxHeaders, slot)
 	if err != nil {
 		return nil, err
 	}

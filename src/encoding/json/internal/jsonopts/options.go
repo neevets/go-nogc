@@ -39,6 +39,9 @@ type CoderValues struct {
 }
 
 type ArshalValues struct {
+	// HTTPText is set only for a compiler-proven local HTTP scalar record.
+	// It is never exposed by the public option constructors.
+	HTTPText *[]byte
 	// The Marshalers and Unmarshalers fields use the any type to avoid a
 	// concrete dependency on *json.Marshalers and *json.Unmarshalers,
 	// which would in turn create a dependency on the "reflect" package.
@@ -151,6 +154,9 @@ func (dst *Struct) Join(srcs ...Options) {
 			dst.DepthLimit = int(src)
 		case *Struct:
 			dst.Flags.Join(src.Flags)
+			if src.HTTPText != nil {
+				dst.HTTPText = src.HTTPText
+			}
 			if src.Flags.Has(jsonflags.NonBooleanFlags) {
 				if src.Flags.Has(jsonflags.Indent) {
 					dst.Indent = src.Indent
