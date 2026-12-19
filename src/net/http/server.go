@@ -2812,6 +2812,10 @@ func (mux *ServeMux) Handler(r *Request) (h Handler, pattern string) {
 // Otherwise it returns a Redirect or NotFound handler with the path that would match
 // after the redirect.
 func (mux *ServeMux) findHandler(r *Request) (h Handler, patStr string, _ *pattern, matches []string) {
+	return mux.findHandlerInto(r, nil)
+}
+
+func (mux *ServeMux) findHandlerInto(r *Request, scratch []string) (h Handler, patStr string, _ *pattern, matches []string) {
 	var n *routingNode
 	host := r.URL.Host
 	escapedPath := r.URL.EscapedPath()
@@ -2821,13 +2825,13 @@ func (mux *ServeMux) findHandler(r *Request) (h Handler, patStr string, _ *patte
 		// If r.URL.Path is /tree and its handler is not registered,
 		// the /tree -> /tree/ redirect applies to CONNECT requests
 		// but the path canonicalization does not.
-		_, _, u := mux.matchOrRedirect(host, r.Method, path, r.URL)
+		_, _, u := mux.matchOrRedirect(host, r.Method, path, r.URL, scratch)
 		if u != nil {
 			return RedirectHandler(u.String(), StatusTemporaryRedirect), u.Path, nil, nil
 		}
 		// Redo the match, this time with r.Host instead of r.URL.Host.
 		// Pass a nil URL to skip the trailing-slash redirect logic.
-		n, matches, _ = mux.matchOrRedirect(r.Host, r.Method, path, nil)
+		n, matches, _ = mux.matchOrRedirect(r.Host, r.Method, path, nil, scratch)
 	} else {
 		// All other requests have any port stripped and path cleaned
 		// before passing to mux.handler.
@@ -2837,7 +2841,7 @@ func (mux *ServeMux) findHandler(r *Request) (h Handler, patStr string, _ *patte
 		// If the given path is /tree and its handler is not registered,
 		// redirect for /tree/.
 		var u *url.URL
-		n, matches, u = mux.matchOrRedirect(host, r.Method, path, r.URL)
+		n, matches, u = mux.matchOrRedirect(host, r.Method, path, r.URL, scratch)
 		if u != nil {
 			return RedirectHandler(u.String(), StatusTemporaryRedirect), n.pattern.String(), nil, nil
 		}
@@ -2873,11 +2877,11 @@ func (mux *ServeMux) findHandler(r *Request) (h Handler, patStr string, _ *patte
 // redirection: when a path doesn't match exactly, the match is tried again
 // after appending "/" to the path. If that second match succeeds, the last
 // return value is the URL to redirect to.
-func (mux *ServeMux) matchOrRedirect(host, method, path string, u *url.URL) (_ *routingNode, matches []string, redirectTo *url.URL) {
+func (mux *ServeMux) matchOrRedirect(host, method, path string, u *url.URL, scratch []string) (_ *routingNode, matches []string, redirectTo *url.URL) {
 	mux.mu.RLock()
 	defer mux.mu.RUnlock()
 
-	n, matches := mux.tree.match(host, method, path)
+	n, matches := mux.tree.matchInto(host, method, path, scratch)
 	// We can terminate here if any of the following is true:
 	// - We have an exact match already.
 	// - We were asked not to try trailing slash redirection.
@@ -2886,6 +2890,7 @@ func (mux *ServeMux) matchOrRedirect(host, method, path string, u *url.URL) (_ *
 	if !exactMatch(n, path) && u != nil && !strings.HasSuffix(path, "/") && path != "" {
 		// If there is an exact match with a trailing slash, then redirect.
 		path += "/"
+		// The probe must not overwrite matches if no redirect is needed.
 		n2, _ := mux.tree.match(host, method, path)
 		if exactMatch(n2, path) {
 			// It is safe to return n2 here: it is used only in the second RedirectHandler case
@@ -2990,14 +2995,14 @@ func (mux *ServeMux) matchingMethods(host, path string) []string {
 // ServeHTTP dispatches the request to the handler whose
 // pattern most closely matches the request URL.
 func (mux *ServeMux) ServeHTTP(w ResponseWriter, r *Request) {
-	if h := mux.handlerForRequest(w, r); h != nil {
+	if h := mux.handlerForRequest(w, r, nil); h != nil {
 		h.ServeHTTP(w, r)
 	}
 }
 
 // Resolve only once so concurrent registration cannot invalidate a
 // decision made about the handler actually called.
-func (mux *ServeMux) handlerForRequest(w ResponseWriter, r *Request) Handler {
+func (mux *ServeMux) handlerForRequest(w ResponseWriter, r *Request, scratch []string) Handler {
 	if r.RequestURI == "*" {
 		if r.ProtoAtLeast(1, 1) {
 			w.Header().Set("Connection", "close")
@@ -3009,7 +3014,7 @@ func (mux *ServeMux) handlerForRequest(w ResponseWriter, r *Request) Handler {
 	if use121 {
 		h, _ = mux.mux121.findHandler(r)
 	} else {
-		h, r.Pattern, r.pat, r.matches = mux.findHandler(r)
+		h, r.Pattern, r.pat, r.matches = mux.findHandlerInto(r, scratch)
 	}
 	return h
 }

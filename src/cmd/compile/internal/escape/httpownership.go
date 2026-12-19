@@ -47,6 +47,7 @@ func checkHTTPHandlers(all []*ir.Func, oracles map[*ir.Func]*ir.ReassignOracle) 
 	for _, fn := range all {
 		if plan := p.plans[fn]; plan != nil {
 			plan.lowerHTTPLog()
+			plan.lowerHTTPJSON()
 		}
 	}
 }
@@ -119,12 +120,13 @@ func (p *httpProof) forwards(fn *ir.Func, c *ir.CallExpr) bool {
 }
 
 type httpUses struct {
-	proof    *httpProof
-	fn       *ir.Func
-	r, w     *ir.Name
-	path     []ir.Node
-	logs     []*ir.CallExpr
-	adapters []*ir.Name
+	proof     *httpProof
+	fn        *ir.Func
+	r, w      *ir.Name
+	path      []ir.Node
+	logs      []*ir.CallExpr
+	jsonCalls []*ir.CallExpr
+	adapters  []*ir.Name
 }
 
 func (u *httpUses) parent(i int) ir.Node {
@@ -138,6 +140,9 @@ func (u *httpUses) unsafe(n ir.Node) bool {
 	switch n.Op() {
 	case ir.OCALLFUNC:
 		c := n.(*ir.CallExpr)
+		if u.proof.plans != nil && u.httpJSON(c) {
+			u.jsonCalls = append(u.jsonCalls, c)
+		}
 		if u.proof.plans != nil && httpPrint(c) {
 			u.logs = append(u.logs, c)
 		}
@@ -164,23 +169,12 @@ func (u *httpUses) unsafe(n ir.Node) bool {
 }
 
 func httpMethod(n ir.Node, recv ir.Node, method string) bool {
-	// Inlining replaces the method call by a definition of its formal
-	// parameters. Require the exact receiver position and compiler-recorded
-	// target symbol, never a user variable or a source file name.
-	if a, ok := n.(*ir.AssignListStmt); ok && a.Op() == ir.OAS2 && a.Def && len(a.Rhs) > 0 && a.Rhs[0] == recv && len(a.Lhs) == len(a.Rhs) {
-		v, ok := a.Lhs[0].(*ir.Name)
-		if !ok || !v.InlFormal() {
-			return false
-		}
-		idx := base.Ctxt.InnermostPos(v.Pos()).Base().InliningIndex()
-		if idx < 0 {
-			return false
-		}
+	if a, ok := n.(*ir.AssignListStmt); ok {
 		want := "net/http.Header." + method
-		if method == "UserAgent" {
-			want = "net/http.(*Request).UserAgent"
+		if method == "UserAgent" || method == "PathValue" {
+			want = "net/http.(*Request)." + method
 		}
-		return base.Ctxt.InlTree.InlinedFunction(idx).Name == want
+		return httpInlineIndex(a, recv, want) >= 0
 	}
 	c, ok := n.(*ir.CallExpr)
 	if !ok || c.Op() != ir.OCALLFUNC || len(c.Args) == 0 || c.Args[0] != recv || c.Fun.Op() != ir.OMETHEXPR {
@@ -190,8 +184,8 @@ func httpMethod(n ir.Node, recv ir.Node, method string) bool {
 }
 
 func (u *httpUses) request(n ir.Node) bool {
-	if httpMethod(u.parent(1), n, "UserAgent") {
-		return !u.proof.text || u.printedString(1)
+	if httpMethod(u.parent(1), n, "UserAgent") || httpMethod(u.parent(1), n, "PathValue") {
+		return !u.proof.text || u.consumedString(1)
 	}
 	switch x := u.parent(1).(type) {
 	case *ir.CallExpr:
@@ -203,19 +197,19 @@ func (u *httpUses) request(n ir.Node) bool {
 		next := u.parent(2)
 		switch x.Sel.Name {
 		case "Header":
-			return httpMethod(next, x, "Get") && (!u.proof.text || u.printedString(2))
+			return httpMethod(next, x, "Get") && (!u.proof.text || u.consumedString(2))
 		case "URL":
 			y, ok := next.(*ir.SelectorExpr)
 			if !ok || y.Op() != ir.ODOTPTR || y.X != x || !y.Type().IsString() {
 				return false
 			}
-			return u.parent(3) != nil && u.parent(3).Op() != ir.OADDR && (!u.proof.text || u.printedString(2))
+			return u.parent(3) != nil && u.parent(3).Op() != ir.OADDR && (!u.proof.text || u.consumedString(2))
 		default:
 			// Even a bare string assignment can publish input bytes.
 			if next == nil || next.Op() == ir.OADDR {
 				return false
 			}
-			return !x.Type().HasPointers() || x.Type().IsString() && (!u.proof.text || u.printedString(1))
+			return !x.Type().HasPointers() || x.Type().IsString() && (!u.proof.text || u.consumedString(1))
 		}
 	}
 	return false
@@ -241,6 +235,16 @@ func (u *httpUses) writer(n ir.Node) bool {
 	case *ir.CallExpr:
 		return len(x.Args) == 2 && x.Args[0] == n && u.proof.forwards(u.fn, x)
 	case *ir.ConvExpr:
+		// A stored encoder could retain the writer past the response.
+		if x.Op() == ir.OCONVIFACE && x.Implicit() {
+			depth := 2
+			if _, ok := u.parent(depth).(*ir.AssignListStmt); ok {
+				depth++
+			}
+			if c, ok := u.parent(depth + 1).(*ir.CallExpr); ok && u.httpJSON(c) && c.Args[0] == u.parent(depth) && httpJSONWriter(c.Args[0]) == x {
+				return true
+			}
+		}
 		// fmt uses its first argument solely as the destination of Write.
 		c, ok := u.parent(2).(*ir.CallExpr)
 		if !ok || c.Op() != ir.OCALLFUNC || len(c.Args) == 0 || c.Args[0] != x || x.Op() != ir.OCONVIFACE {

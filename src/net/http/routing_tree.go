@@ -115,36 +115,42 @@ func (n *routingNode) findChild(key string) *routingNode {
 // For example, if the request path is "/a/b/c" and the pattern is "/{x}/b/{y}",
 // then the second return value will be []string{"a", "c"}.
 func (root *routingNode) match(host, method, path string) (*routingNode, []string) {
+	return root.matchInto(host, method, path, nil)
+}
+
+// scratch starts empty. Backtracking may overwrite a failed branch's
+// captures. The successful result owns its slice until the request ends.
+func (root *routingNode) matchInto(host, method, path string, scratch []string) (*routingNode, []string) {
 	if host != "" {
 		// There is a host. If there is a pattern that specifies that host and it
 		// matches, we are done. If the pattern doesn't match, fall through to
 		// try patterns with no host.
-		if l, m := root.findChild(host).matchMethodAndPath(method, path); l != nil {
+		if l, m := root.findChild(host).matchMethodAndPath(method, path, scratch); l != nil {
 			return l, m
 		}
 	}
-	return root.emptyChild.matchMethodAndPath(method, path)
+	return root.emptyChild.matchMethodAndPath(method, path, scratch)
 }
 
 // matchMethodAndPath matches the method and path.
 // Its return values are the same as [routingNode.match].
 // The receiver should be a child of the root.
-func (n *routingNode) matchMethodAndPath(method, path string) (*routingNode, []string) {
+func (n *routingNode) matchMethodAndPath(method, path string, scratch []string) (*routingNode, []string) {
 	if n == nil {
 		return nil, nil
 	}
-	if l, m := n.findChild(method).matchPath(path, nil); l != nil {
+	if l, m := n.findChild(method).matchPath(path, scratch); l != nil {
 		// Exact match of method name.
 		return l, m
 	}
 	if method == "HEAD" {
 		// GET matches HEAD too.
-		if l, m := n.findChild("GET").matchPath(path, nil); l != nil {
+		if l, m := n.findChild("GET").matchPath(path, scratch); l != nil {
 			return l, m
 		}
 	}
 	// No exact match; try patterns with no method.
-	return n.emptyChild.matchPath(path, nil)
+	return n.emptyChild.matchPath(path, scratch)
 }
 
 // matchPath matches a path.

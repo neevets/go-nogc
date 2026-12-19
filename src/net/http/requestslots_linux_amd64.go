@@ -165,7 +165,7 @@ func (a *requestSlots) serve(s *Server, w *response) {
 	r := w.req
 	h := sh.handlerForRequest(r)
 	if mux, ok := h.(*ServeMux); ok {
-		h = mux.handlerForRequest(w, r)
+		h = mux.handlerForRequest(w, r, r.matches)
 		if h == nil {
 			a.slot = nil
 			return
@@ -223,5 +223,12 @@ func (a *requestSlots) finish() {
 func (s *requestSlot) reset() {
 	clear(s.in)
 	clear(s.out)
+	// Retain only small wildcard slices. Backtracking may have written
+	// beyond len, so scrub the full capacity before a connection handoff.
+	captures := s.req.matches
 	s.requestFields = requestFields{}
+	if cap(captures) <= 4 {
+		clear(captures[:cap(captures)])
+		s.req.matches = captures[:0]
+	}
 }
