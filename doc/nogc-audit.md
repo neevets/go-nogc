@@ -43,7 +43,161 @@ version separates hybrid build artifacts in the cache.
   measurements below cover the combined profile and do not isolate the
   speed of the JSON change.
 
+### Local JSON maps and Fiber
+
+#### What the compiler can prove
+
+On Linux/amd64, hybrid builds with JSON v2 enabled keep the existing
+stack allocation for small maps whose address never escapes. The new
+pass runs after escape analysis for optimized application code. It
+recognizes up to four top-level definitions per function with a constant
+hint from zero through eight. The key must be built-in string. The value
+can be built-in int, string or bool, or a method-free record with exported
+scalar or flat scalar slice fields that fits in a map slot. The ordinary
+escape decisions for keys, values and slice backing arrays remain intact.
+
+A candidate must be used only for indexing, length and synchronous
+encoding with `encoding/json.Marshal` or `json.NewEncoder(w).Encode`.
+The analysis also accepts a map field in an immediately encoded simple
+record. It recognizes the inlined Marshal formal. Reassignment, returning
+the map, aliases, captures, publication, deferred or asynchronous calls,
+unknown consumers and methods on the map or element all prevent reuse.
+The HTTP/1 proof additionally permits plain `map[string]int` and
+`map[string]string` fields alongside slices for immediate encoding or a
+bounded decode into a private destination. Preloaded or retained fields
+invalidate the decode proof. Decoder-created maps remain GC allocations.
+
+The compiler registers cleanup at entry with a zeroed two-pointer token.
+A branch that never executes make has nothing to release. Each P holds
+at most four idle single-group maps. Type hashes select a slot and exact
+type identity guards reuse. The runtime takes the map out before returning
+it and clears it with typed write barriers on release, including unwind.
+A grown map returns to ordinary GC management. The P is pinned only
+during each exchange. Clearing, encoding and user code run unpinned.
+A goroutine can finish on a different P. No raw region holds Go pointers.
+
+The [fixture](../src/cmd/compile/internal/test/testdata/nogc/hybridmap/main.go)
+covers scalar maps, service values with slice fields, a literal wrapper,
+a lookalike encoder, retained maps, goroutines, early return, nested writes,
+a panic, GC and growth beyond eight keys. The regression script checks
+the three accepted sites and linked helpers in release and race builds.
+The HTTP tests exercise published and preallocated maps, duplicate keys,
+null, empty, malformed and large inputs on a single keep-alive connection.
+
+#### Why the earlier 22% gap was inconclusive
+
+We repeated [the earlier comparison](#fiber-v380-and-disgo-v0200)
+before changing the workload. Three 50,000-operation trials with the
+original binaries measured 29.023 µs/op for Go and 27.943 for hybrid
+on Gateway + Fiber. A third build with the application's HTTP proof
+disabled measured 34.014. All three used 199 allocations/op. The sign
+of the original gap reversed even with the original code. This control
+cannot attribute that gap to HTTP proof checks. It does not turn off
+regional lowering across the dependency graph.
+
+There was measurable redundant work. In a separate intermediate profile,
+`runtime.nogcRegionReleaseOS` accounted for 20 ms of 9.82 CPU seconds,
+including calls from Disgo's snowflake decoder. Disassembly of
+`(*ID).UnmarshalJSON` showed four stack defer registrations and four
+release wrappers for comparisons in two inlined `bytes.Equal` calls.
+Go already lowered those conversions to temporary views. The planner
+now skips direct comparisons and read-only map lookups, leaving evaluation
+order to Go. The remaining real snapshot uses the usual stack buffer up
+to 32 bytes and a regional copy above it. The revised decoder has one
+open-coded cleanup for that snapshot and no stack defer registrations.
+Client-only gzip and connection-close headers bypass the check for a
+private HTTP server response.
+
+The Fiber handler still passes `cache.status()` to an opaque interface.
+Its returned maps must remain valid in the caller. No map from this path
+enters the P cache. Instead, deterministic encoding of exact string-to-int
+and string-to-string maps uses typed lookups after sorting, preserving
+the standard token and element encoders. Decoder allocation hints inspect
+at most 64 buffered bytes for compact integer or string arrays of up to
+four items. They consume no input and leave parsing and validation to
+the existing decoder. Custom codecs retain the general path.
+
+#### Paired benchmark results
+
+The [reproduction commands](../misc/nogc/botapi/README.md#run-tests-and-benchmarks)
+use real Fiber v3.8.0 and Disgo v0.20.0 with synthetic Gateway messages.
+The original end-to-end handlers, event payloads, validation and timing
+code are unchanged. Each build ran six fresh processes of 100,000
+operations per benchmark with alternating build order, GOMAXPROCS=8,
+GOGC=100, no memory limit and CGO disabled. These are per-column medians
+on the same shared Linux/amd64 AMD EPYC 9V45 host. Gateway and GatewayFiber
+use eight parallel workers. Time/op divides elapsed wall time by operations.
+The percentiles measure individual operations including client validation.
+Heap readings include the harness and timing array after two forced
+collections outside timing. The new isolated benchmarks run serially.
+
+| Workload | Build | ns/op | B/op | Allocations/op | Heap before → after, B | p50 µs | p99 µs | p99.9 µs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Gateway | Go 1.27.5 | 3,810.5 | 3,346 | 22 | 1,311,368 → 1,343,304 | 10.975 | 385.1 | 1,602 |
+| Gateway | hybridgc | 3,581 | 3,347 | 22 | 1,316,280 → 1,346,616 | 11.225 | 358.3 | 1,137.5 |
+| Gateway + Fiber | Go 1.27.5 | 32,698.5 | 18,496.5 | 200 | 1,423,308 → 1,689,484 | 122.05 | 1,642.5 | 4,467 |
+| Gateway + Fiber | hybridgc | 32,919.5 | 17,920.5 | 169.5 | 1,425,140 → 1,709,624 | 120.55 | 1,802.5 | 4,793 |
+
+The combined workload saved 15.25% of allocations and 3.11% of allocated
+bytes. Hybrid took 0.68% more time per operation, with three wins out of
+six. Its p50 fell 1.23%, but p99 and p99.9 rose 9.74% and 7.30%. The
+heap after collection was 20,140 bytes higher. Gateway by itself took
+6.02% less time per operation at an unchanged 22 allocations.
+
+| Serial workload | Go → hybrid ns/op | Go → hybrid B/op | Go → hybrid allocations/op |
+| --- | ---: | ---: | ---: |
+| Status snapshot + Marshal | 6,976.5 → 6,944 | 3,589 → 3,525 | 32 → 24 |
+| Local map of counts + Marshal | 562.65 → 436.15 | 328 → 56 | 8 → 4 |
+| Local map of services + Encode | 746.9 → 539.1 | 536 → 72 | 6 → 4 |
+
+The status-only measurement removes network and client work and saves
+eight allocations. The rest of the combined reduction includes client
+decoding. In separate CPU and allocation profiles of 100,000 combined
+operations, `reflect.growslice` fell from 35.86% to 23.82% of sampled
+objects. Fiber `App.next` accounted for 14.62% versus 14.31% cumulative
+CPU and Disgo `Message.UnmarshalJSON` for 11.91% versus 11.75%.
+No region cleanup sample appeared in the final CPU profile. The absence
+of samples cannot prove zero overhead.
+
+#### Repeat with 200,000 operations
+
+We ran six more pairs in a new session on the same CPU model, using
+the same binaries and settings, with hybrid first in odd pairs. Keep
+these results separate. The execution environment changed between series and absolute
+times shifted substantially in both builds.
+
+| Workload | Build | ns/op | B/op | Allocations/op | Heap before → after, B | p50 µs | p99 µs | p99.9 µs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Gateway | Go 1.27.5 | 2,992.5 | 3,341 | 22 | 2,114,080 → 2,149,456 | 10.0525 | 285.15 | 1,318.5 |
+| Gateway | hybridgc | 3,042.5 | 3,341 | 22 | 2,117,648 → 2,156,480 | 10.52 | 276.7 | 1,096.05 |
+| Gateway + Fiber | Go 1.27.5 | 20,931 | 18,121 | 198 | 2,230,704 → 2,503,164 | 86.265 | 1,146.5 | 3,849 |
+| Gateway + Fiber | hybridgc | 20,812.5 | 17,590 | 168 | 2,236,976 → 2,529,100 | 86.69 | 1,065.5 | 3,291.5 |
+
+The combined workload again saved 15.15% of allocations and 2.93% of
+bytes. Hybrid took 0.57% less time per operation, winning three of six
+pairs. Its p50 rose 0.49%, p99 fell 7.06% and p99.9 fell 14.48%.
+The heap after collection was 25,936 bytes higher. Gateway by itself
+took 1.67% more time at an unchanged 22 allocations. Only the combined
+allocation reduction was consistent across both series. These trials
+do not establish a latency win or a long-term memory bound.
+
+The final build passed `hybridgc.sh`, `httpownership.sh` and the separate
+standalone `audit.sh --require-no-gc` gate. Race runs covered the bot
+module, HTTP, JSON, map internals and the compiler fixture. The fixture
+also passed with inlining disabled.
+
+The [raw CSV](nogc-botapi.csv) labels the original results `5d17517`,
+the three-way repeat `control`, two development builds `lookup` and
+`skip-temporaries`, and the release measurements `maps` and `repeat`. The two intermediate
+series isolate stages of development but ran at different times on a
+shared host. Empty latency and heap fields identify serial microbenchmarks.
+The median of even samples can include half an allocation. Compare heap
+only across equal operation counts.
+
 ### Slice POSTs and bot workloads
+
+The following slice and bot measurements are the baseline at `5d17517`.
+See [the map results](#local-json-maps-and-fiber) for the later comparison.
 
 In hybrid builds the compiler can now certify one level of unnamed
 slices of built-in string, int and bool or simple records of these

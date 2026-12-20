@@ -65,10 +65,12 @@ versus 39.277 µs. A separate mixed run over ten million requests per
 server saw 69.46% fewer collections and an 11.26% lower p99.9. The
 earlier long run below had a worse tail. Timing varies across runs.
 
-The real **Fiber v3.8.0 and Disgo v0.20.0** integration uses simulated
-Gateway events. Both builds needed 199 allocations per combined operation.
-Hybrid took 22.04% more time per operation in the median trial. Fiber
-has its own router and does not use net/http's handler proof.
+With **Fiber v3.8.0 and Disgo v0.20.0** and simulated Gateway events,
+hybrid cut combined allocations by about 15% in two six-pair series.
+The median fell from 200 to 169.5 allocations at 100,000 operations
+and from 198 to 168 at 200,000. Time per operation was 0.68% higher
+and 0.57% lower respectively. Tail latency varied between runs.
+See the [map ownership limits and paired results](doc/nogc-audit.md#local-json-maps-and-fiber).
 
 [Methods, limits and results](doc/nogc-audit.md#slice-posts-and-bot-workloads)
 · [Raw HTTP trials](doc/nogc-hybrid.csv)
