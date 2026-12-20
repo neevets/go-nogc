@@ -26,30 +26,50 @@ trap 'rm -rf "$tmp"' EXIT
 GOEXPERIMENT=hybridgc "$fork" test -gcflags='-d=httpownership=2' -c -o "$tmp/hybrid" .
 for b in stock hybrid; do "$tmp/$b" -test.count=3; done
 CGO_ENABLED=1 GOEXPERIMENT=hybridgc "$fork" test -race -count=3 .
-for trial in 1 2 3; do
+for trial in 1 2 3 4 5 6; do
     order="stock hybrid"
-    if [ "$trial" = 2 ]; then order="hybrid stock"; fi
+    if [ $((trial % 2)) = 0 ]; then order="hybrid stock"; fi
     for b in $order; do
         echo "$trial $b"
-        "$tmp/$b" -test.run='^$' -test.bench='^BenchmarkGateway' -test.benchtime=50000x -test.benchmem
+        "$tmp/$b" -test.run='^$' -test.bench='^Benchmark(Gateway|LocalMap|StatusJSON)' -test.benchtime=100000x -test.benchmem
     done
 done
 "$tmp/hybrid" -test.run='^$' -test.bench='^BenchmarkGatewayFiber$' -test.benchtime=100000x \
     -test.cpuprofile="$tmp/cpu" -test.memprofile="$tmp/mem"
 "$fork" tool pprof -top -cum "$tmp/hybrid" "$tmp/cpu"
 "$fork" tool pprof -top -alloc_space "$tmp/hybrid" "$tmp/mem"
+"$fork" tool pprof -top -alloc_objects "$tmp/hybrid" "$tmp/mem"
+"$fork" tool objdump -s 'snowflake/v2.\(\*ID\).UnmarshalJSON' "$tmp/hybrid"
 ```
 
 `BenchmarkGateway` decodes a MESSAGE_CREATE, builds role and embed slices
 and updates a synchronized eight-guild cache. `BenchmarkGatewayFiber`
 also retrieves a sorted status snapshot from the real Fiber listener over
 TCP and validates its nested maps, slices and event counts. Each benchmark
-uses one process with parallel workers. Percentiles use nearest ranks.
+uses one process with parallel workers for these two workloads. Percentiles use nearest ranks.
 The heap samples include the harness and timing array and run after two
 forced collections outside timing. Compare like sample sizes. The serial
 POST control uses `go test -run='^$' -bench=Flat -benchtime=30000x -benchmem flat*.go`
 with each toolchain. The separate-process POST comparison uses
 [`-api slices`](../../../doc/nogc-audit.md#slice-posts-and-bot-workloads).
+
+## Separate the costs
+
+`BenchmarkStatusJSON` constructs and marshals the status model without
+event ingestion, HTTP or client decoding. The model still owns its maps.
+`BenchmarkLocalMap` measures maps that go directly to Marshal or Encode.
+With the hybrid compiler's diagnostics enabled, expect proofs for
+`encodeCounts` and `encodeServices`. The real Fiber handler sends its
+model through an interface and cannot make this guarantee. These three
+serial measurements only report time, allocations and bytes per operation.
+
+The [audit](../../../doc/nogc-audit.md#local-json-maps-and-fiber) documents
+the six paired runs in the `maps` series of [the CSV](../../../doc/nogc-botapi.csv).
+For the `repeat` series, rerun the six pairs with the same binaries,
+`-test.bench='^BenchmarkGateway'` and `-test.benchtime=200000x`. Start with
+hybrid in odd pairs and stock in even pairs. Keep the two series separate.
+The earlier `5d17517` and `control` series used 50,000 operations. They
+are retained for context. The timing array grows with the operation count.
 
 ## Paired 24-hour soak
 

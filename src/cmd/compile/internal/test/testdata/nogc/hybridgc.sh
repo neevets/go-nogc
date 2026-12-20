@@ -37,3 +37,31 @@ if grep -F ' T runtime.initProcessHeap' "$tmp/nm"; then exit 1; fi
 GOGC=10 GODEBUG=gccheckmark=1,clobberfree=1,invalidptr=1 "$tmp/arena" >"$tmp/log" 2>&1 || { cat "$tmp/log" >&2; exit 1; }
 grep -E '^hybridgc requests=10000 snapshots=10000 loans=20000 spills=10000 .* gc=[1-9][0-9]*$' "$tmp/log"
 grep -E '^retention=ok requests=10000 gc=[1-9][0-9]*$' "$tmp/log"
+
+# Only the three direct JSON sites may recycle a map. Capture, alias,
+# publication, custom methods and a lookalike encoder must stay ordinary.
+for mode in release race; do
+    flags=
+    cgo=0
+    if [ "$mode" = race ]; then flags=-race; cgo=1; fi
+    if ! CGO_ENABLED=$cgo "$go" build $flags -gcflags='-d=httpownership=2' \
+        -o "$tmp/maps" "$dir/hybridmap/main.go" 2>"$tmp/proofs"; then
+        cat "$tmp/proofs" >&2
+        exit 1
+    fi
+    sed -n 's/^.*hybridgc: private JSON map m in //p' "$tmp/proofs" | sort >"$tmp/found"
+    printf 'counts\nrecord\nservices\n' >"$tmp/want"
+    diff -u "$tmp/want" "$tmp/found"
+    "$go" tool nm "$tmp/maps" >"$tmp/symbols"
+    grep -F ' T runtime.hybridMapGet' "$tmp/symbols" >/dev/null
+    grep -F ' T runtime.hybridMapPut' "$tmp/symbols" >/dev/null
+    if [ "$mode" = release ]; then
+        "$go" tool objdump -s '^main\.compare$' "$tmp/maps" >"$tmp/compare"
+        grep -F 'TEXT main.compare' "$tmp/compare" >/dev/null
+        if grep -E 'CALL runtime\.(nogc|defer)' "$tmp/compare"; then
+            echo "unexpected cleanup for a temporary comparison or lookup" >&2
+            exit 1
+        fi
+    fi
+    GOGC=10 GODEBUG=gccheckmark=1,clobberfree=1,invalidptr=1 "$tmp/maps"
+done
