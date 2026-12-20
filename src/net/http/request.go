@@ -1115,7 +1115,7 @@ func parseRequestURIInto(string, *url.URL) (*url.URL, error)
 // never reside in the pointer-free byte allocator.
 type requestSlot struct {
 	in, out Header
-	text    *[1024]byte
+	text    []byte
 	log     *requestLog
 	payload *requestPayload
 	requestFields
@@ -1154,7 +1154,7 @@ func readRequestInto(b *bufio.Reader, maxHeaders int64, slot *requestSlot) (req 
 	var s string
 	var text []byte
 	if useRequestSlots && slot != nil && slot.text != nil {
-		text = slot.text[:]
+		text = slot.text
 		s, text, err = readLineInto(tp, text)
 	} else {
 		s, err = tp.ReadLine()

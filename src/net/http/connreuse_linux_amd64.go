@@ -9,6 +9,7 @@ package http
 import (
 	"context"
 	"net"
+	"sync/atomic"
 	"unsafe"
 )
 
@@ -26,7 +27,7 @@ type privateTCP struct {
 	tcp           *net.TCPConn
 	ctx           context.Context
 	earlyCancel   context.CancelFunc
-	canceled      bool
+	canceled      atomic.Bool
 	complete      bool
 	publishedText bool
 	remote        [22]byte
@@ -71,8 +72,8 @@ func (s *Server) acceptPrivate(l *net.TCPListener) (*conn, error) {
 	}
 	if a == nil {
 		a = &privateTCP{tcp: tcp}
-		// Only the serving goroutine can observe an I/O failure
-		// before materializing the connection context.
+		// A private POST's EOF watcher and response writer can both
+		// encounter a disconnect before a context is needed.
 		a.earlyCancel = a.cancelEarly
 		a.run = a.serve
 	} else if slotStats {
@@ -103,12 +104,12 @@ func (c *conn) privateRemoteAddr(addr net.Addr) string {
 	return addr.String()
 }
 
-func (a *privateTCP) cancelEarly() { a.canceled = true }
+func (a *privateTCP) cancelEarly() { a.canceled.Store(true) }
 
 func (c *conn) privateTCP() bool { return c.lifetime.owner != nil }
 
-// Install the normal parent before starting a background read, reading
-// a request body or making a request visible to an unproven handler.
+// Install the normal parent before exposing a request to an unproven
+// handler. The previous request has already joined its EOF watcher.
 // No current or future handler may inherit the provisional context.
 func (c *conn) connectionContext(parent context.Context) context.Context {
 	a := c.lifetime.owner
@@ -118,7 +119,7 @@ func (c *conn) connectionContext(parent context.Context) context.Context {
 	if a.ctx == nil {
 		parent = context.WithValue(parent, LocalAddrContextKey, c.rwc.LocalAddr())
 		a.ctx, c.cancelCtx = context.WithCancel(parent)
-		if a.canceled {
+		if a.canceled.Load() {
 			c.cancelCtx()
 		}
 		if slotStats {
@@ -142,7 +143,7 @@ func (c *conn) recyclePrivate() {
 	a.c = conn{}
 	a.reader = connReader{}
 	a.complete = false
-	a.canceled = false
+	a.canceled.Store(false)
 	p.mu.Lock()
 	if len(p.conns) < maxIdleRequestSlots {
 		p.conns = append(p.conns, a)

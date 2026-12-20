@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"internal/goexperiment"
 	"math"
 	"reflect"
 	"slices"
@@ -1589,7 +1590,20 @@ func makeSliceArshaler(t reflect.Type) *arshaler {
 			var errUnmarshal error
 			for dec.PeekKind() != ']' {
 				if i == cap {
-					va.Value.Grow(1)
+					// Private HTTP destinations cannot publish capacity. Start
+					// a non-empty flat slice with up to four elements, bounded
+					// by 64 bytes of speculative storage. Never reuse another
+					// request's backing array or change null/empty semantics.
+					grow := 1
+					if goexperiment.HybridGC && i == 0 && uo.HTTPText != nil {
+						switch size := t.Elem().Size(); {
+						case size <= 16:
+							grow = 4
+						case size <= 32:
+							grow = 2
+						}
+					}
+					va.Value.Grow(grow)
 					cap = va.Cap()
 					va.SetLen(cap)
 					mustZero = false // reflect.Value.Grow ensures new capacity is zero-initialized

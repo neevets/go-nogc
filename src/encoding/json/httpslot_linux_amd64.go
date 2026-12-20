@@ -21,7 +21,7 @@ type httpScratch struct {
 	enc           jsontext.Encoder
 	stream, value jsontext.Decoder
 	opts          jsonopts.Struct
-	typ           reflect.Type
+	record        reflect.Value
 	ptr           any
 }
 
@@ -31,8 +31,9 @@ func takeHTTPScratch(slot *any, t reflect.Type) *httpScratch {
 	if s == nil {
 		s = new(httpScratch)
 	}
-	if s.typ != t {
-		s.typ, s.ptr = t, reflect.New(t).Interface()
+	if !s.record.IsValid() || s.record.Type() != t {
+		ptr := reflect.New(t)
+		s.record, s.ptr = ptr.Elem(), ptr.Interface()
 	}
 	return s
 }
@@ -49,13 +50,14 @@ func httpEncodeSlot(enc *Encoder, v any, slot *any) error {
 	}
 	src := reflect.ValueOf(v)
 	s := takeHTTPScratch(slot, src.Type())
-	dst := reflect.ValueOf(s.ptr).Elem()
-	dst.Set(src)
+	// Only copy the record and its slice headers. Drop references before
+	// calling Write, without clearing application-owned backing arrays.
+	s.record.Set(src)
 	export.ResetHTTPEncoder(&s.enc, enc.opts)
 	if err := jsonv2.MarshalEncode(&s.enc, s.ptr); err != nil {
 		return err
 	}
-	dst.SetZero()
+	s.record.SetZero()
 	e := export.Encoder(&s.enc)
 	e.Buf = append(e.Buf, '\n')
 	_, err := enc.w.Write(e.Buf)
@@ -85,11 +87,10 @@ func httpDecodeSlot(r io.Reader, v any, text *[]byte, slot *any) error {
 	s.opts = jsonopts.DefaultOptionsV1
 	s.opts.HTTPText = text
 	export.ResetHTTPValue(&s.value, b, &s.opts)
-	tmp := reflect.ValueOf(s.ptr).Elem()
-	tmp.Set(dst)
+	s.record.Set(dst)
 	err = jsonv2.UnmarshalDecode(&s.value, s.ptr)
-	dst.Set(tmp)
-	tmp.SetZero()
+	dst.Set(s.record)
+	s.record.SetZero()
 	if err != nil {
 		// Errors may retain input bytes. Discard both decoder states
 		// and detach the borrowed text rather than reuse their storage.

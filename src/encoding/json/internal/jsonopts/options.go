@@ -39,7 +39,7 @@ type CoderValues struct {
 }
 
 type ArshalValues struct {
-	// HTTPText is set only for a compiler-proven local HTTP scalar record.
+	// HTTPText is set only for a compiler-proven local HTTP record.
 	// It is never exposed by the public option constructors.
 	HTTPText *[]byte
 	// The Marshalers and Unmarshalers fields use the any type to avoid a

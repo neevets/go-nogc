@@ -128,10 +128,17 @@ func (u *httpUses) httpJSON(c *ir.CallExpr) bool {
 	if !ok || lit.Op() != ir.OSTRUCTLIT {
 		return false
 	}
-	return httpScalarRecord(lit.Type())
+	return httpJSONRecord(lit.Type(), buildcfg.Experiment.HybridGC)
 }
 
-func httpScalarRecord(t *types.Type) bool {
+func httpJSONScalar(t *types.Type) bool {
+	return t == types.Types[types.TSTRING] || t == types.Types[types.TBOOL] || t == types.Types[types.TINT]
+}
+
+// Allow one level of unnamed slices in hybrid builds. Only the interface
+// box is temporary. Backing arrays keep their original escape results.
+// Check element records for methods too, including pointer receivers.
+func httpJSONRecord(t *types.Type, allowSlices bool) bool {
 	if !t.IsStruct() || t.HasShape() || len(t.Methods()) != 0 || t.Size() > 256 || t.Size() == 0 {
 		return false
 	}
@@ -139,9 +146,14 @@ func httpScalarRecord(t *types.Type) bool {
 		if f.Embedded != 0 || !types.IsExported(f.Sym.Name) {
 			return false
 		}
-		switch f.Type {
-		case types.Types[types.TSTRING], types.Types[types.TBOOL], types.Types[types.TINT]:
-		default:
+		ft := f.Type
+		if httpJSONScalar(ft) {
+			continue
+		}
+		if !allowSlices || !ft.IsSlice() || ft.Sym() != nil {
+			return false
+		}
+		if elem := ft.Elem(); !httpJSONScalar(elem) && !httpJSONRecord(elem, false) {
 			return false
 		}
 	}

@@ -13,9 +13,9 @@ import (
 	"sync"
 )
 
-// The compiler emits calls here only for immediately encoded value
-// literals with exported builtin string, int and bool fields and no
-// methods. The set of types is bounded by the compiled call sites.
+// The compiler admits only immediate encoding of method-free records
+// with exported scalar fields and, in hybrid builds, flat slices.
+// The set of types is bounded by the compiled call sites.
 var httpValues sync.Map // reflect.Type -> *sync.Pool of *T
 
 func httpValue(t reflect.Type) (*sync.Pool, any) {

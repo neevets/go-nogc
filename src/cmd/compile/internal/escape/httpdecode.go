@@ -64,7 +64,7 @@ func (u *httpUses) findHTTPDecode() {
 			return
 		}
 		dst, ok := addr.X.(*ir.Name)
-		if !ok || dst.Class != ir.PAUTO || dst.Curfn != u.fn || !httpScalarRecord(dst.Type()) {
+		if !ok || dst.Class != ir.PAUTO || dst.Curfn != u.fn || !httpJSONRecord(dst.Type(), buildcfg.Experiment.HybridGC) {
 			return
 		}
 		u.input = &httpDecodePlan{dst, limit, ctor, c}
@@ -94,8 +94,11 @@ func (u *httpUses) privateDestination() bool {
 			case *ir.AddrExpr:
 				return x != addr
 			case *ir.SelectorExpr:
+				// Decode can append into an existing slice. Preloading a
+				// slice can publish borrowed strings through an external
+				// backing array even when the record itself stays local.
 				a, ok := g.(*ir.AssignStmt)
-				return !ok || a.X != x || x.Op() != ir.ODOT || a.Op() != ir.OAS
+				return !ok || a.X != x || x.Op() != ir.ODOT || a.Op() != ir.OAS || x.Type().IsSlice()
 			case *ir.ConvExpr:
 				c, ok := g.(*ir.CallExpr)
 				return !ok || !u.httpJSON(c) || c.Args[1] != x

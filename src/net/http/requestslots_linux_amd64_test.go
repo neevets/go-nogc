@@ -336,7 +336,7 @@ func TestHTTPPrivateStrings(t *testing.T) {
 // Exercise a slab boundary, repeated values and a non-interned key.
 // A new reader on every iteration rules out aliasing its read buffer.
 func TestHTTPPrivateInputSlab(t *testing.T) {
-	s := &requestSlot{in: make(Header), text: new([1024]byte)}
+	s := &requestSlot{in: make(Header), text: make([]byte, 1024)}
 	for i := range 32 {
 		path := fmt.Sprintf("/change/%d", i)
 		raw := "GET " + path + " HTTP/1.1\r\nHost: example.org\r\nx-small: " + path + "\r\nX-Small: again\r\nX-Large: " + strings.Repeat("x", 1300) + "\r\n\r\n"
@@ -404,7 +404,7 @@ func TestHTTPPrivateLogging(t *testing.T) {
 }
 
 func BenchmarkHTTPPrivateReset(b *testing.B) {
-	s := &requestSlot{in: make(Header, 8), out: make(Header, 8), text: new([1024]byte), log: new(requestLog)}
+	s := &requestSlot{in: make(Header, 8), out: make(Header, 8), text: make([]byte, 1024), log: new(requestLog)}
 	b.ReportAllocs()
 	for b.Loop() {
 		s.in["User-Agent"] = s.values[:1:1]
@@ -512,7 +512,7 @@ func TestHTTPPrivateConnectionHandoff(t *testing.T) {
 	}
 	send("/safe", "secret")
 	first := idle()
-	if len(first.in)+len(first.out) != 0 || first.text == nil || *first.text != [1024]byte{} {
+	if len(first.in)+len(first.out) != 0 || len(first.text) != 1024 || [1024]byte(first.text) != [1024]byte{} {
 		t.Fatal("returned unsanitized request")
 	}
 	send("/safe/second", "another-client")

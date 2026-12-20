@@ -56,6 +56,8 @@ type requestSlots struct {
 	slot  *requestSlot
 	ready bool
 	plain bool
+	// Unknown handlers can permanently publish the next input slab.
+	mixed bool
 	// Kept on the serving connection, separate from the Request and
 	// ResponseWriter that an unproven handler may retain. Neither
 	// reference is accessible to the application or another goroutine.
@@ -105,7 +107,7 @@ func (c *conn) releaseRequestSlot() {
 	// remaining private byte arrays before changing clients.
 	s := a.slot
 	if s.text != nil {
-		clear(s.text[:])
+		clear(s.text)
 	}
 	if s.log != nil {
 		*s.log = requestLog{}
@@ -229,6 +231,9 @@ func (a *requestSlots) serve(s *Server, w *response) {
 	f, _ := h.(HandlerFunc)
 	private, text := handlerProof(f)
 	if !private || !a.eligible(r) || r.Method == "POST" && !a.plain || len(r.Header) > 8 {
+		if goexperiment.HybridGC {
+			a.mixed = true
+		}
 		a.slot = nil
 		if a.plain {
 			r.ctx, w.cancelCtx = context.WithCancel(w.conn.connectionContext(r.ctx))
@@ -251,8 +256,19 @@ func (a *requestSlots) serve(s *Server, w *response) {
 			}
 			a.slot.text = nil
 		} else if a.slot.text == nil {
-			// Start borrowing on the next keep-alive iteration.
-			a.slot.text = new([1024]byte)
+			// Mixed connections often lose the whole slab on the next
+			// route change. takeText copies overflow to independent strings.
+			size := 1024
+			if goexperiment.HybridGC && a.mixed {
+				size = 192
+			}
+			a.slot.text = make([]byte, size)
+		}
+		// Restore the standard read-ahead handoff when the bounded
+		// POST reaches EOF. finishRequest joins the reader before the
+		// slot can be reset. A non-postponed read already has a hook.
+		if goexperiment.HybridGC && a.plain && r.Method == "POST" && w.reqBody.bodyRemains() {
+			w.reqBody.registerOnHitEOF(w.conn.r.startBackgroundRead)
 		}
 		prev := httpSetPrivateSlot(unsafe.Pointer(a.slot))
 		defer httpSetPrivateSlot(prev)
