@@ -43,7 +43,177 @@ version separates hybrid build artifacts in the cache.
   measurements below cover the combined profile and do not isolate the
   speed of the JSON change.
 
+### Slice POSTs and bot workloads
+
+In hybrid builds the compiler can now certify one level of unnamed
+slices of built-in string, int and bool or simple records of these
+scalars. Both record levels must contain only exported, non-embedded
+fields, have no methods and occupy 1–256 bytes each. Pointer receivers,
+named slices, nested slices, interfaces and pointers take the ordinary
+path. Decode requires a local destination, a bounded MaxBytesReader and
+an immediate Decode. Assigning a slice field before decoding could expose
+borrowed strings through its original backing array. That case, retaining
+a decoded field and capturing the destination all prevent reuse.
+
+The slot caches the typed, addressable record. Assignment copies slice
+headers. Reset drops the references without modifying user arrays. The
+backing arrays keep their ordinary Go lifetime. A private, nonempty
+decode starts a new slice with up to four elements, at most 64 bytes
+of speculative space. Empty and null remain distinct. After a dynamic
+handler the next input text slab uses 192 bytes instead of 1 KiB.
+Overflow strings are copied and any potentially published slab is
+detached. The collector, stack maps and write barriers stay active.
+
+#### Serial POST and the EOF watcher
+
+The [serial control](../misc/nogc/botapi/flat_test.go) uses a real
+loopback server and one client in the same process, 30,000 verified
+POSTs per run. It includes client allocations. The earlier 26.8 and
+36.9 µs figures came from a different session. We reconstructed the
+pre-tuning variant with the new slice proof before the reader and
+JSON scratch changes. It is an intermediate build, not the previous
+published compiler.
+
+| Serial control | Trials | Median µs/op | B/op | Allocations/op |
+| --- | ---: | ---: | ---: | ---: |
+| Go 1.27.5 | 9 | 39.277 | 9,426 | 107 |
+| hybridgc | 9 | 34.599 | 6,850 | 77 |
+| hybridgc before tuning | 3 | 59.888 | 6,764 | 78 |
+| hybridgc with handler proof disabled | 3 | 46.947 | 9,486 | 107 |
+
+The [first three trials](nogc-serial.csv) measured 44.482 µs for Go
+and 46.093 µs for optimized hybrid. That is a residual 1.611 µs gap
+and a 13.795 µs improvement over the intermediate build. Six additional
+alternating pairs brought the overall medians to 39.277 and 34.599 µs.
+Hybrid won five of nine pairs. The median paired difference was −5.679
+µs. The roughly 10 µs penalty did not persist, but the overlap is too
+large to promise a serial speedup.
+
+The initial slot-only JSON benchmark took 2,387 ns, 392 B and 9
+allocations per operation. The revised slot took 2,628 ns, 352 B and 5
+allocations, versus 2,798 ns, 1,090 B and 15 allocations on the ordinary
+path in the same hybrid build. These are medians of three 250 ms runs.
+The isolated slot time got worse despite fewer allocations. In an
+exploratory A/B, restoring only the EOF watcher moved serial time from
+52.149 and 63.452 µs to 45.733 and 45.770 µs. This points to the read
+handoff as the larger effect. A bounded private POST now arms the
+standard background read at EOF. finishRequest joins the reader before
+reset. A concurrent disconnect and write failure share an atomic
+cancellation flag.
+
+#### Separate server and load generator
+
+The `slices` rows of [nogc-hybrid.csv](nogc-hybrid.csv) are three pairs
+of one million HTTP/1.1 POSTs per build. Each trial used one fresh
+server, 16 persistent connections and a separate driver on the same
+Linux/amd64 host. A third process served official Go 1.27.5 reference
+responses. The driver rotated request values, including HTML-sensitive
+text, checked the expected status and JSON and compared complete wire
+responses against the reference for each path. All six million matched.
+Each body contains two guild records, roles and integer codes. The
+handler applies a 4 KiB input limit. Both binaries used CGO disabled,
+GOMAXPROCS=8, GOGC=100, no memory limit, trimpath and stripped symbols.
+Build order alternated. Values are per-column medians.
+
+| Per million slice POSTs | Go 1.27.5 | hybridgc | Change |
+| --- | ---: | ---: | ---: |
+| Requests/s | 81,497 | 120,823 | +48.25% |
+| p50 µs | 119.154 | 93.113 | −21.85% |
+| p99 µs | 1,456.321 | 706.525 | −51.49% |
+| p99.9 µs | 3,773.760 | 2,437.520 | −35.41% |
+| GC cycles | 1,527 | 96 | −93.71% |
+| Heap allocations | 44,846,533 | 5,994,781 | −86.63% |
+| Allocated bytes | 3,694,104,216 | 273,142,288 | −92.61% |
+| Heap after two collections, bytes | 554,736 | 630,552 | +13.67% |
+| Final RSS KiB | 14,580 | 14,684 | +0.71% |
+
+No collection was forced during timing. Hybrid retained 75,816 extra
+bytes after the two post-run collections. Throughput ranged from
+72,039 to 82,225 requests/s for stock and 101,480 to 145,740 for
+hybrid. Host scheduling and client work affect these numbers.
+
+#### Mixed traffic after tuning
+
+One additional pair ran the original mixed workload for ten million
+requests per server without restarting. The CSV identifies these rows
+as `mixed-recheck`. The builds ran sequentially, stock first. All
+20 million responses matched and neither server forced a collection
+during the load.
+
+| 10M mixed | Requests/s | p50 µs | p99 µs | p99.9 µs | NumGC | Final RSS KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Go 1.27.5 | 139,435 | 87.725 | 555.664 | 2,268.323 | 11,816 | 14,596 |
+| hybridgc | 146,684 | 87.185 | 473.977 | 2,012.881 | 3,609 | 14,788 |
+| Change | +5.20% | −0.62% | −14.70% | −11.26% | −69.46% | +1.32% |
+
+Hybrid used 9,016,533,944 allocated bytes versus 28,366,386,040
+and retained 625,912 bytes versus 559,016 after two collections.
+Hybrid RSS ranged from 14,472 to 14,788 KiB after the first million.
+The previous +37.28% p99.9 regression did not recur here. Both absolute
+p99.9 values exceeded the old measurements. A single new pair on a
+shared host cannot isolate the cause or establish a durable improvement.
+
+#### Fiber v3.8.0 and Disgo v0.20.0
+
+The [isolated module](../misc/nogc/botapi) uses Disgo's Gateway
+decoder with synthetic MESSAGE_CREATE events, a synchronized cache
+and a real Fiber listener. The combined workload also reads a nested
+status response over TCP and validates its maps, counts and slices.
+There is no live Discord connection. These routes use Fiber's own
+dispatch. They do not inherit net/http handler certification.
+
+[Three trials](nogc-botapi.csv) of 50,000 operations per build used
+eight parallel workers. The table shows medians. Time/op is elapsed
+wall time divided by the operation count. The percentiles measure
+individual worker latency. The retained heap includes the in-process
+client, server and timing array after two forced collections.
+
+| Workload | Build | ns/op | B/op | Allocations/op | Heap before → after, B | p50 µs | p99 µs | p99.9 µs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Gateway | Go 1.27.5 | 4,261 | 3,347 | 22 | 909,728 → 937,256 | 11.43 | 505.1 | 2,212 |
+| Gateway | hybridgc | 4,883 | 3,346 | 22 | 913,680 → 941,448 | 11.58 | 664.9 | 2,415 |
+| Gateway + Fiber | Go 1.27.5 | 33,295 | 18,364 | 199 | 1,017,440 → 1,281,744 | 116.9 | 2,141 | 4,748 |
+| Gateway + Fiber | hybridgc | 40,633 | 18,428 | 199 | 1,020,832 → 1,356,560 | 132.7 | 2,545 | 6,069 |
+
+The combined workload used the same median allocation count and took
+22.04% more time per operation on hybrid. The ranges overlapped. Separate
+100,000-operation CPU profiles put Disgo's Message.UnmarshalJSON at
+12.00% cumulative in both builds. Fiber App.next accounted for 12.70%
+in stock and 12.56% in hybrid. In the hybrid allocation profile,
+reflect.growslice, io.ReadAll and cache.status contributed 16.42%,
+12.96% and 12.10% of sampled bytes directly. This includes client work.
+
+#### Soak kit and regression coverage
+
+[Run the paired test](../misc/nogc/botapi/README.md#paired-24-hour-soak)
+with `STOCK_GO=/opt/go1.27.5/bin/go sh misc/nogc/soak.sh -csv soak.csv`.
+It defaults to 24 hours, one sample per minute, 16 clients and a target
+of 1,000 requests/s **per build**. Both servers run concurrently with
+a separate stock driver. The five routes cover certified GET and POST,
+dynamic JSON, Gateway ingestion and Fiber status. The controller checks
+each response, samples memory over pipes and reads process RSS from procfs.
+
+The [two-minute smoke run](nogc-soak.csv) completed 119,686 stock and
+119,677 hybrid responses. Route totals matched both intervals and
+cumulative counters were monotone. Final RSS was 17,832 versus 17,624
+KiB. Other tests ran on the host during part of this check. It verifies
+sampling and validation only. A 24-hour stability claim requires a full
+run. The short race-instrumented server check used a separate CSV.
+
+The module built with CGO disabled under both toolchains. The concurrent
+integration and histogram tests passed three times with the race detector.
+A separate race build returned 100,000 exact slice POST responses with
+99,984 slot reuses and zero fallbacks. Tests cover preloaded or retained
+slices, unsupported methods and field types, null, empty, duplicate or
+malformed JSON, oversized text and pipelining across a half-close.
+The hybrid, ownership and standalone no-GC regression scripts passed.
+
 ### Mixed HTTP results
+
+The following mixed-traffic tables, graph and regression counts describe
+the earlier build at `439bc3b`. The first 20 CSV rows belong to that
+baseline. See the [new results](#slice-posts-and-bot-workloads) for the
+slice and mixed recheck runs.
 
 Each [server](../misc/nogc/api/main.go) ran in one process per trial on
 Linux/amd64. The [load driver](../misc/nogc/load/main.go) used 16 local
@@ -111,7 +281,7 @@ runs with a fixed set of inputs cannot rule out leaks or predict memory
 use with unbounded cardinality. The longer run also reversed the
 throughput and p99.9 gains, despite a similar drop in NumGC.
 
-All 32,600,000 responses across the 20 CSV rows matched byte for byte.
+All 32,600,000 responses across the first 20 CSV rows matched byte for byte.
 The driver checked each complete response against a dictionary from a
 separate live Go 1.27.5 process for the same case, including Date, header
 order and framing. It also checked the reference status, content type
@@ -162,8 +332,8 @@ A separate [unmodified http-echo checkout](https://github.com/hashicorp/http-ech
 returned 100,000 exact responses on alternating paths, wrote 50,000
 verified access records and ended at 7,688 KiB RSS. Its output contained
 no GC trace lines. This uninstrumented third-party program did not
-report NumGC. These checks do not cover Fiber, disgo, database clients
-or Sentry.
+report NumGC. The new [Fiber and Disgo workload](../misc/nogc/botapi)
+adds local integration tests. Database clients and Sentry remain untested.
 
 ### Reproduce hybridgc
 
@@ -192,6 +362,7 @@ run_load() {
 for trial in 1 2 3; do
     order="stock hybrid"
     if [ "$trial" = 2 ]; then order="hybrid stock"; fi
+    for b in $order; do run_load "$b" slices 1000000; done
     for n in 100000 1000000; do
         for b in $order; do run_load "$b" hybrid "$n"; done
     done
@@ -206,7 +377,7 @@ GOEXPERIMENT=hybridgc ./bin/go build -trimpath -ldflags="-s -w" \
     -gcflags='-d=httpownership=0' -o "$out/noproof" "$api"
 run_load stats hybrid 1000000
 run_load noproof hybrid 1000000
-for b in hybrid stock; do run_load "$b" hybrid 10000000; done
+for b in stock hybrid; do run_load "$b" hybrid 10000000; done
 ```
 
 ### Standalone size comparison

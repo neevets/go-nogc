@@ -43,7 +43,50 @@ Use `-gcflags='-d=httpownership=2'` to see which handlers the compiler
 accepts. [Build instructions and compiler flags](doc/nogc.md) cover the
 individual optimizations.
 
+## hybridgc — JSON slices and third-party integrations
+
+Hybrid can reuse JSON scratch space for private HTTP/1 records containing
+`[]string`, `[]int`, `[]bool` and slices of simple records. Backing arrays
+keep their normal Go lifetime. A handler that might publish the decoded
+data stays on the ordinary path.
+
+| Slice POST, 16 clients, median of three one-million-request runs | Go 1.27.5 | hybridgc |
+| --- | ---: | ---: |
+| Requests/s | 81,497 | 120,823 |
+| Server allocations/request | 44.85 | 5.99 |
+| GC cycles | 1,527 | 96 |
+| p50 / p99 / p99.9 µs | 119 / 1,456 / 3,774 | 93 / 707 / 2,438 |
+| Final server RSS KiB | 14,580 | 14,684 |
+
+All six million replies matched the Go reference. The hybrid server
+retained about 74 KiB more heap after two collections. In the serial
+control, hybrid won five of nine pairs with a median of 34.599 µs
+versus 39.277 µs. A separate mixed run over ten million requests per
+server saw 69.46% fewer collections and an 11.26% lower p99.9. The
+earlier long run below had a worse tail. Timing varies across runs.
+
+The real **Fiber v3.8.0 and Disgo v0.20.0** integration uses simulated
+Gateway events. Both builds needed 199 allocations per combined operation.
+Hybrid took 22.04% more time per operation in the median trial. Fiber
+has its own router and does not use net/http's handler proof.
+
+[Methods, limits and results](doc/nogc-audit.md#slice-posts-and-bot-workloads)
+· [Raw HTTP trials](doc/nogc-hybrid.csv)
+· [Fiber and Disgo trials](doc/nogc-botapi.csv)
+
+Run the [paired soak kit](misc/nogc/botapi/README.md#paired-24-hour-soak)
+after bootstrapping the fork. Set the official binary path and use a
+new CSV name. By default it runs two local servers for 24 hours and
+samples once a minute. The [published smoke run](doc/nogc-soak.csv)
+covers two minutes only.
+
+```sh
+STOCK_GO=/opt/go1.27.5/bin/go sh misc/nogc/soak.sh -csv soak.csv
+```
+
 ## hybridgc — mixed HTTP traffic
+
+The following graph and table are the earlier baseline at `439bc3b`.
 
 The compiler reuses eligible byte buffers, request storage and JSON
 scratch space. Complex routes keep the normal Go heap, write barriers and
