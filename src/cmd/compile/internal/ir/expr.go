@@ -444,6 +444,7 @@ type MakeExpr struct {
 	// CallerOwned requires a region token for a transferred or growing slice.
 	// The initial capacity may be constant, even zero.
 	CallerOwned bool
+	HybridMap   bool // Proven single-lifetime map consumed only by JSON.
 	RType       Node `mknode:"-"` // see reflectdata/helpers.go
 	Len         Node
 	Cap         Node

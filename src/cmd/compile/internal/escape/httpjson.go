@@ -135,10 +135,10 @@ func httpJSONScalar(t *types.Type) bool {
 	return t == types.Types[types.TSTRING] || t == types.Types[types.TBOOL] || t == types.Types[types.TINT]
 }
 
-// Allow one level of unnamed slices in hybrid builds. Only the interface
+// Allow one level of unnamed slices or flat maps in hybrid builds. The interface
 // box is temporary. Backing arrays keep their original escape results.
 // Check element records for methods too, including pointer receivers.
-func httpJSONRecord(t *types.Type, allowSlices bool) bool {
+func httpJSONRecord(t *types.Type, allowCollections bool) bool {
 	if !t.IsStruct() || t.HasShape() || len(t.Methods()) != 0 || t.Size() > 256 || t.Size() == 0 {
 		return false
 	}
@@ -150,7 +150,13 @@ func httpJSONRecord(t *types.Type, allowSlices bool) bool {
 		if httpJSONScalar(ft) {
 			continue
 		}
-		if !allowSlices || !ft.IsSlice() || ft.Sym() != nil {
+		if !allowCollections || ft.Sym() != nil {
+			return false
+		}
+		if ft.IsMap() && ft.Key() == types.Types[types.TSTRING] && (ft.Elem() == types.Types[types.TINT] || ft.Elem() == types.Types[types.TSTRING]) {
+			continue
+		}
+		if !ft.IsSlice() {
 			return false
 		}
 		if elem := ft.Elem(); !httpJSONScalar(elem) && !httpJSONRecord(elem, false) {

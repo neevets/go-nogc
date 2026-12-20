@@ -3041,7 +3041,9 @@ func (pc *persistConn) roundTrip(req *transportRequest) (resp *Response, err err
 		// auto-decoding a portion of a gzipped document will just fail
 		// anyway. See https://golang.org/issue/8923
 		requestedGzip = true
-		req.extraHeaders().Set("Accept-Encoding", "gzip")
+		// These canonical client-only headers can never be the
+		// private server response map. Avoid consulting the serving slot.
+		req.extraHeaders()["Accept-Encoding"] = []string{"gzip"}
 	}
 
 	var continueCh chan struct{}
@@ -3052,7 +3054,7 @@ func (pc *persistConn) roundTrip(req *transportRequest) (resp *Response, err err
 	if pc.t.DisableKeepAlives &&
 		!req.wantsClose() &&
 		!isProtocolSwitchHeader(req.Header) {
-		req.extraHeaders().Set("Connection", "close")
+		req.extraHeaders()["Connection"] = []string{"close"}
 	}
 
 	gone := make(chan struct{})

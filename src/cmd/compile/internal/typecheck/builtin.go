@@ -287,10 +287,13 @@ var runtimeDecls = [...]struct {
 	{"nogcBufferWrite", funcTag, 199},
 	{"nogcBufferWriteString", funcTag, 200},
 	{"nogcBufferWriteByte", funcTag, 201},
+	{"hybridMapGet", funcTag, 204},
+	{"hybridMapPut", funcTag, 205},
+	{"hybridByteString", funcTag, 206},
 }
 
 func runtimeTypes() []*types.Type {
-	var typs [202]*types.Type
+	var typs [207]*types.Type
 	typs[0] = types.ByteType
 	typs[1] = types.NewPtr(typs[0])
 	typs[2] = types.Types[types.TANY]
@@ -493,6 +496,11 @@ func runtimeTypes() []*types.Type {
 	typs[199] = newSig(params(typs[195], typs[42]), params(typs[13], typs[2]))
 	typs[200] = newSig(params(typs[195], typs[30]), params(typs[13], typs[2]))
 	typs[201] = newSig(params(typs[195], typs[0]), params(typs[2]))
+	typs[202] = types.NewArray(typs[7], 2)
+	typs[203] = types.NewPtr(typs[202])
+	typs[204] = newSig(params(typs[1], typs[203]), params(typs[7]))
+	typs[205] = newSig(params(typs[203]), nil)
+	typs[206] = newSig(params(typs[35], typs[1], typs[13], typs[168]), params(typs[30]))
 	return typs[:]
 }
 

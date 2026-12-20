@@ -346,3 +346,7 @@ func nogcBufferView(*[4098]byte) []byte
 func nogcBufferWrite(*[4098]byte, []byte) (int, any)
 func nogcBufferWriteString(*[4098]byte, string) (int, any)
 func nogcBufferWriteByte(*[4098]byte, byte) any
+
+func hybridMapGet(typ *byte, token *[2]unsafe.Pointer) unsafe.Pointer
+func hybridMapPut(token *[2]unsafe.Pointer)
+func hybridByteString(buf *[32]byte, src *byte, length int, state *[3]int) string

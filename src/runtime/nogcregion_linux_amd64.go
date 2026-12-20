@@ -197,3 +197,13 @@ func nogcByteString(src *byte, length int, state *[3]int) string {
 	s := stringStruct{str: dst, len: length}
 	return *(*string)(unsafe.Pointer(&s))
 }
+
+// Keep Go's small snapshot on the caller's stack. Small IDs on a
+// non-HTTP goroutine should not contend for a 2 KiB shared region.
+// A previous larger iteration may still own a loan until function exit.
+func hybridByteString(buf *tmpBuf, src *byte, length int, state *[3]int) string {
+	if length <= len(buf) {
+		return slicebytetostring(buf, src, length)
+	}
+	return nogcByteString(src, length, state)
+}

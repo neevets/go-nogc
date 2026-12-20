@@ -923,6 +923,9 @@ type p struct {
 	// goroutinesCreated is the total count of goroutines created by this P.
 	goroutinesCreated uint64
 
+	// Independently owned, empty maps held only between JSON calls.
+	hybridMaps hybridMapCache
+
 	// xRegs is the per-P extended register state used by asynchronous
 	// preemption. This is an empty struct on platforms that don't use extended
 	// register state.

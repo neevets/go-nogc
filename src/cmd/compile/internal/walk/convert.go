@@ -7,6 +7,7 @@ package walk
 import (
 	"encoding/binary"
 	"go/constant"
+	"internal/buildcfg"
 
 	"cmd/compile/internal/base"
 	"cmd/compile/internal/ir"
@@ -249,6 +250,10 @@ func walkBytesRunesToString(n *ir.ConvExpr, init *ir.Nodes) ir.Node {
 	if token := byteRegionTokens[n]; token != nil && n.Op() == ir.OBYTES2STR {
 		n.X = cheapExpr(n.X, init)
 		ptr, length := backingArrayPtrLen(n.X)
+		if buildcfg.Experiment.HybridGC {
+			buf := stackBufAddr(tmpstringbufsize, types.Types[types.TUINT8])
+			return mkcall("hybridByteString", n.Type(), init, buf, ptr, length, typecheck.NodAddr(token))
+		}
 		return mkcall("nogcByteString", n.Type(), init, ptr, length, typecheck.NodAddr(token))
 	}
 	a := typecheck.NodNil()

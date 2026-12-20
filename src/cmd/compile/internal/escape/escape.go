@@ -131,6 +131,7 @@ func Funcs(all []*ir.Func) {
 	ir.VisitFuncsBottomUp(all, func(list []*ir.Func, recursive bool) {
 		Batch(list, reassignOracles)
 	})
+	checkHybridMaps(all)
 	checkHTTPHandlers(all, reassignOracles)
 }
 

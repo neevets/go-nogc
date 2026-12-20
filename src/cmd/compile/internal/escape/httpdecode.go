@@ -94,11 +94,11 @@ func (u *httpUses) privateDestination() bool {
 			case *ir.AddrExpr:
 				return x != addr
 			case *ir.SelectorExpr:
-				// Decode can append into an existing slice. Preloading a
-				// slice can publish borrowed strings through an external
-				// backing array even when the record itself stays local.
+				// Decode may mutate a preloaded map or slice and
+				// publish borrowed strings through its original owner,
+				// even when the record itself stays local.
 				a, ok := g.(*ir.AssignStmt)
-				return !ok || a.X != x || x.Op() != ir.ODOT || a.Op() != ir.OAS || x.Type().IsSlice()
+				return !ok || a.X != x || x.Op() != ir.ODOT || a.Op() != ir.OAS || x.Type().IsSlice() || x.Type().IsMap()
 			case *ir.ConvExpr:
 				c, ok := g.(*ir.CallExpr)
 				return !ok || !u.httpJSON(c) || c.Args[1] != x

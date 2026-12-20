@@ -917,3 +917,6 @@ func (e unhashableTypeError) Error() string { return "hash of unhashable type: "
 //
 //go:linkname typeString
 func typeString(typ *abi.Type) string
+
+// IsSmall reports whether m still fits in its original single group.
+func (m *Map) IsSmall() bool { return m.dirLen == 0 }

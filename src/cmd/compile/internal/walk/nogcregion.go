@@ -32,6 +32,20 @@ func planByteRegions(fn *ir.Func) {
 	if buildcfg.Experiment.NoGC && base.Debug.NoGCStrict == 2 && base.Debug.NoGCRegion == 2 {
 		collections = planCollections(fn)
 	}
+	// order changes direct string comparisons and read-only map
+	// lookups to OBYTES2STRTMP. Planning a loan before that rewrite
+	// would leave a cleanup for a conversion that never took a loan.
+	// Do not change the conversion here: order must still enforce the
+	// evaluation order, including side effects of the other operand.
+	var temporary map[ir.Node]bool
+	markTemporary := func(x ir.Node) {
+		if x.Op() == ir.OBYTES2STR {
+			if temporary == nil {
+				temporary = make(map[ir.Node]bool)
+			}
+			temporary[x] = true
+		}
+	}
 	var sites, snapshots []ir.Node
 	var appends []*ir.CallExpr
 	lazy := true
@@ -46,11 +60,21 @@ func planByteRegions(fn *ir.Func) {
 			if call.AppendNoAlias && call.Type().Elem().IsKind(types.TUINT8) {
 				appends = append(appends, call)
 			}
+		case ir.OEQ, ir.ONE, ir.OLT, ir.OLE, ir.OGT, ir.OGE:
+			if buildcfg.Experiment.HybridGC {
+				e := n.(*ir.BinaryExpr)
+				markTemporary(e.X)
+				markTemporary(e.Y)
+			}
+		case ir.OINDEXMAP:
+			if e := n.(*ir.IndexExpr); buildcfg.Experiment.HybridGC && !e.Assigned {
+				markTemporary(e.Index)
+			}
 		case ir.OBYTES2STR:
 			// A conversion must snapshot its input even when the result
 			// never escapes. Never turn this into a writable alias.
 			if base.Debug.NoGCRegion == 2 && (buildcfg.Experiment.ProcessHeap || buildcfg.Experiment.HybridGC || buildcfg.Experiment.NoGC) &&
-				n.Esc() == ir.EscNone && len(snapshots) < 4 {
+				n.Esc() == ir.EscNone && !temporary[n] && len(snapshots) < 4 {
 				snapshots = append(snapshots, n)
 			}
 		case ir.OMAKEMAP:

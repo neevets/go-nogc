@@ -317,6 +317,10 @@ func walkMakeChan(n *ir.MakeExpr, init *ir.Nodes) ir.Node {
 // walkMakeMap walks an OMAKEMAP node.
 func walkMakeMap(n *ir.MakeExpr, init *ir.Nodes) ir.Node {
 	t := n.Type()
+	if token := hybridMapTokens[n]; token != nil {
+		ptr := mkcall("hybridMapGet", types.Types[types.TUNSAFEPTR], init, reflectdata.MakeMapRType(base.Pos, n), typecheck.NodAddr(token))
+		return typecheck.ConvNop(ptr, t)
+	}
 	mapType := reflectdata.MapType()
 	hint := n.Len
 

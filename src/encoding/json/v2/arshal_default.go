@@ -297,7 +297,7 @@ func makeStringArshaler(t reflect.Type) *arshaler {
 					return newUnmarshalErrorAfter(dec, t, err)
 				}
 			}
-			// This option is restricted to flat scalar records that can
+			// This option is restricted to private HTTP records that can
 			// only be re-encoded synchronously. The HTTP slot owns the
 			// copy until the response finishes, independent of ReadValue.
 			if text := uo.HTTPText; text != nil && len(val) > 0 && len(val) <= cap(*text)-len(*text) {
@@ -905,13 +905,33 @@ func makeMapArshaler(t reflect.Type) *arshaler {
 					(*names)[i] = k.String()
 				}
 				slices.Sort(*names)
+				// Keep the ordinary token writer, sorting and element encoder.
+				// For exact builtin maps a typed lookup avoids MapIndex's
+				// per-key addressable copy. Never bypass custom callbacks.
+				var ints map[string]int
+				var texts map[string]string
+				if goexperiment.HybridGC && mo.Marshalers == nil && va.CanInterface() {
+					switch t {
+					case reflect.TypeFor[map[string]int]():
+						ints = va.Interface().(map[string]int)
+					case reflect.TypeFor[map[string]string]():
+						texts = va.Interface().(map[string]string)
+					}
+				}
 				for _, name := range *names {
 					if err := enc.WriteToken(jsontext.String(name)); err != nil {
 						return err
 					}
-					// TODO(https://go.dev/issue/57061): Use v.SetMapIndexOf.
-					k.SetString(name)
-					v.Set(va.MapIndex(k.Value))
+					switch {
+					case goexperiment.HybridGC && ints != nil:
+						v.SetInt(int64(ints[name]))
+					case goexperiment.HybridGC && texts != nil:
+						v.SetString(texts[name])
+					default:
+						// TODO(https://go.dev/issue/57061): Use v.SetMapIndexOf.
+						k.SetString(name)
+						v.Set(va.MapIndex(k.Value))
+					}
 					if err := marshalVal(enc, v, mo); err != nil {
 						return err
 					}
@@ -1479,6 +1499,37 @@ func isLegacyEmpty(v addressableValue) bool {
 	return false
 }
 
+// shortArrayHint checks at most 64 already buffered bytes. It never
+// consumes input or replaces validation. For compact scalar arrays, use
+// the same initial capacity normal doubling would reach after 1–4 items.
+// Leave escaped strings, nested values, whitespace and split input alone.
+func shortArrayHint(b []byte) int {
+	b = b[:min(len(b), 64)]
+	for i := 1; i <= 4 && len(b) > 0; i++ {
+		var n int
+		if b[0] == '"' {
+			n = jsonwire.ConsumeSimpleString(b)
+		} else {
+			n = jsonwire.ConsumeSimpleNumber(b)
+		}
+		if n == 0 || n >= len(b) {
+			return 1
+		}
+		switch b[n] {
+		case ']':
+			if i == 3 {
+				return 4
+			}
+			return i
+		case ',':
+			b = b[n+1:]
+		default:
+			return 1
+		}
+	}
+	return 1
+}
+
 func makeSliceArshaler(t reflect.Type) *arshaler {
 	var fncs arshaler
 	var (
@@ -1602,6 +1653,9 @@ func makeSliceArshaler(t reflect.Type) *arshaler {
 						case size <= 32:
 							grow = 2
 						}
+					}
+					if goexperiment.HybridGC && i == 0 && uo.HTTPText == nil && uo.Unmarshalers == nil && (t.Elem() == stringType || t.Elem() == reflect.TypeFor[int]()) {
+						grow = shortArrayHint(dec.UnreadBuffer())
 					}
 					va.Value.Grow(grow)
 					cap = va.Cap()

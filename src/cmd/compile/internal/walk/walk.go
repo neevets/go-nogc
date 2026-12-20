@@ -36,10 +36,14 @@ func Walk(fn *ir.Func) {
 		byteRegionTokens = nil
 		byteAppendTokens = nil
 		byteRegionCleanup = nil
+		hybridMapTokens = nil
 	}()
 
 	if buildcfg.Experiment.NoGC && base.Debug.NoGCStrict == 2 {
 		checkStandalone(fn)
+	}
+	if buildcfg.Experiment.HybridGC && !base.Flag.Std {
+		planHybridMaps(fn)
 	}
 	if base.Debug.NoGCRegion != 0 {
 		planByteRegions(fn)
