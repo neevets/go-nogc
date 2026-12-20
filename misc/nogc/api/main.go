@@ -58,6 +58,29 @@ func post(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(v)
 }
 
+type guild struct {
+	Name string `json:"name"`
+	Count int `json:"count"`
+	Ready bool `json:"ready"`
+}
+
+type report struct {
+	Guilds []guild `json:"guilds"`
+	Roles []string `json:"roles"`
+	Codes []int `json:"codes"`
+}
+
+// Echo a bounded record. Keep the slices workload separate from the
+// mixed corpus so a faster route cannot dilute the dynamic share.
+func postReport(w http.ResponseWriter, r *http.Request) {
+	var v report
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&v); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	json.NewEncoder(w).Encode(v)
+}
+
 // Keep a real closure and an opaque interface call on this route. The
 // request must retain its normal heap lifetime, even on a connection
 // which just served a private JSON response.
@@ -90,6 +113,7 @@ func main() {
 	mux.HandleFunc("GET /v1/items/{id}", authorize(get))
 	mux.HandleFunc("POST /v1/items/{id}", authorize(post))
 	mux.HandleFunc("GET /v1/dynamic/{id}", authorize(dynamic))
+	mux.HandleFunc("POST /v1/reports/{id}", authorize(postReport))
 	srv := http.Server{Addr: *addr, Handler: mux}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM)

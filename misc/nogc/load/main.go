@@ -26,7 +26,7 @@ import (
 )
 
 var (
-	api       = flag.String("api", "", "exercise the JSON fixture: allowed, denied, mixed, post, post-unique, dynamic or hybrid")
+	api       = flag.String("api", "", "exercise the JSON fixture: allowed, denied, mixed, post, post-unique, dynamic, slices or hybrid")
 	accessLog = flag.String("accesslog", "", "create and verify a new http-echo access log file")
 	server    = flag.String("server", "", "executable under test")
 	reference = flag.String("reference", "", "ordinary Go reference executable")
@@ -37,7 +37,7 @@ var (
 	count     = flag.Int("n", 100000, "operations in ten equal rounds")
 )
 
-func runtimeMetrics() bool { return *api == "hybrid" || *api == "dynamic" }
+func runtimeMetrics() bool { return *api == "hybrid" || *api == "dynamic" || *api == "slices" }
 
 func check(err error) {
 	if err != nil {
@@ -237,12 +237,18 @@ func apiCases(mode string) []apiCase {
 				}
 				status, reply = "401 Unauthorized", `{"error":"unauthorized"}`
 			}
+		case "slices":
+			method, path = "POST", "/v1/reports/"
+			body = `{"guilds":[{"name":"` + tag + `","count":1,"ready":true},{"name":"` + id + `","count":2,"ready":false}],"roles":["a","b"],"codes":[1,2,3]}`
+			reply = strings.ReplaceAll(body, "<&>", `\u003c\u0026\u003e`)
 		case "post", "post-unique":
 			method = "POST"
 			body = `{"tag":"` + tag + `","active":true}`
-			auth += "Content-Type: application/json\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\n"
 		default:
 			panic("unknown -api mode")
+		}
+		if method == "POST" {
+			auth += "Content-Type: application/json\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\n"
 		}
 		req := method + " " + path + id + " HTTP/1.1\r\nHost: localhost\r\n" + auth + "X-Tag: " + tag + "\r\n\r\n" + body
 		cases = append(cases, apiCase{req, "HTTP/1.1 " + status + "\r\n", "\r\n\r\n" + reply + "\n"})
