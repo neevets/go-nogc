@@ -375,6 +375,17 @@ func (s *service) call(server *Server, sending *sync.Mutex, wg *sync.WaitGroup, 
 	if wg != nil {
 		defer wg.Done()
 	}
+	if useScope {
+		runScoped(func() { s.invoke(server, sending, mtype, req, argv, replyv, codec) })
+		return
+	}
+	s.invoke(server, sending, mtype, req, argv, replyv, codec)
+}
+
+// invoke runs one call and sends its response. Under hybridgc and
+// processheap each call is one unit of work, so short-lived buffers in
+// the method can come from the goroutine-local arena.
+func (s *service) invoke(server *Server, sending *sync.Mutex, mtype *methodType, req *Request, argv, replyv reflect.Value, codec ServerCodec) {
 	mtype.Lock()
 	mtype.numCalls++
 	mtype.Unlock()

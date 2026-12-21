@@ -21,6 +21,15 @@ All three are experimental and you use one at a time, so test them with your own
 - Your code stays the same, with no annotations and no manual release
 - Faster programs or smaller binaries are not guaranteed
 
+## Work outside net/http
+
+The same per-request memory now works for any loop that handles one piece of work at a time
+
+- net/rpc runs each call as one unit of work on its own
+- For WebSocket readers, queue consumers and similar loops, wrap each message in `scope.Run(func() { handle(msg) })`
+- Only buffers the compiler proves private use it, and everything else stays on the normal heap
+- The `scope` package exists only with hybridgc or processheap, so keep that call in a file with the matching build tag ([example](src/scope/doc.go))
+
 ## Build
 
 On Linux/amd64, from the checkout root, with a Go bootstrap toolchain on PATH (we used Go 1.26.12)
@@ -114,7 +123,7 @@ Both servers ran at the same time on one Oracle Cloud VM, at 250 requests per se
 
 ## Next steps
 
-- Bring the request memory reuse beyond net/http, to RPC servers, WebSocket readers and queue consumers
+- Prove request structs and JSON storage private outside net/http too, since today only byte buffers are shared
 - Move to Go 1.28 and later, rerunning the tests and the 24 hour soak each time
 
 ## Upstream

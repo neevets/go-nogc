@@ -38,6 +38,13 @@ GOGC=10 GODEBUG=gccheckmark=1,clobberfree=1,invalidptr=1 "$tmp/arena" >"$tmp/log
 grep -E '^hybridgc requests=10000 snapshots=10000 loans=20000 spills=10000 .* gc=[1-9][0-9]*$' "$tmp/log"
 grep -E '^retention=ok requests=10000 gc=[1-9][0-9]*$' "$tmp/log"
 
+# Units of work outside net/http: a message loop and a net/rpc server.
+"$go" test -count=1 scope net/rpc net/rpc/jsonrpc
+"$go" build -tags=processheapstats -o "$tmp/scope" "$dir/scope/main.go"
+GOGC=10 GODEBUG=gccheckmark=1,clobberfree=1,invalidptr=1 "$tmp/scope" >"$tmp/log" 2>&1 || { cat "$tmp/log" >&2; exit 1; }
+grep -E '^hybridgc requests=10000 snapshots=0 loans=20000 spills=0 .* gc=[0-9]+$' "$tmp/log"
+grep -E '^scope=ok messages=10000 calls=10000 gc=[1-9][0-9]*$' "$tmp/log"
+
 # Only the three direct JSON sites may recycle a map. Capture, alias,
 # publication, custom methods and a lookalike encoder must stay ordinary.
 for mode in release race; do

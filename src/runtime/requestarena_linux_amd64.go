@@ -75,3 +75,38 @@ func processHeapEndRequest(snapshot bool) {
 		recordRequest(snapshot)
 	}
 }
+
+// The scope functions let code outside net/http mark one unit of work,
+// such as an RPC call or one message from a socket or a queue. They use
+// the same goroutine-local arena and the same per-site cleanup tokens.
+// A unit of work never nests: an inner begin reports false and the outer
+// owner keeps the arena. The caller must end the unit in a frame that
+// holds no region site of its own, so that every loan is dropped first.
+
+//go:linkname scopeBegin
+func scopeBegin() bool {
+	a := &getg().requestArena
+	if a.active {
+		return false
+	}
+	a.active = true
+	return true
+}
+
+//go:linkname scopeEnd
+func scopeEnd() {
+	processHeapEndRequest(false)
+}
+
+//go:linkname scopeActive
+func scopeActive() bool {
+	return getg().requestArena.active
+}
+
+// scopeUsed reports the bytes lent by the current unit of work. Tests
+// use it to check that a unit of work really borrowed from the arena.
+//
+//go:linkname scopeUsed
+func scopeUsed() int {
+	return getg().requestArena.used
+}

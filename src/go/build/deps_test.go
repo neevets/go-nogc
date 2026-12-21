@@ -138,6 +138,9 @@ var depsRules = `
 	RUNTIME
 	< arena;
 
+	RUNTIME
+	< scope;
+
 	syscall !< io;
 	reflect !< sort;
 

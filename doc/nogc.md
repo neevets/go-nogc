@@ -496,6 +496,18 @@ concurrency differ from HTTP.
   Oversized or excess loans use the existing function-scoped allocator.
   A child goroutine never inherits the region. The extra state costs
   64 bytes per goroutine in processheap, including non-HTTP goroutines.
+- The same region now serves units of work outside net/http. net/rpc
+  runs each call as one unit of work. Other loops, such as WebSocket
+  readers and queue consumers, wrap each message in
+  [`scope.Run`](../src/scope/doc.go). The package exists only under
+  hybridgc and processheap, and the region itself only on Linux/amd64.
+  A nested call joins the outer unit of work. A panic ends the unit
+  after every loan has been dropped. The
+  [scope check](../src/cmd/compile/internal/test/testdata/nogc/scope/main.go)
+  runs 10,000 messages and 10,000 RPC calls with 20,000 loans each
+  and no spills, under GOGC=10 with checkmark enabled. Typed request
+  slots and the ownership proofs for handler state remain specific to
+  net/http.
 - A separate typed pool holds a private response header snapshot for
   up to eight keys and sixteen values. Larger copies take the ordinary
   path.
