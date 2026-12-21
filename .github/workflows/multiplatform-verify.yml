@@ -1,0 +1,98 @@
+name: Multiplatform HybridGC Verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [exp/nogc]
+    paths:
+      - '.github/workflows/multiplatform-verify.yml'
+      - 'src/cmd/compile/**'
+      - 'src/runtime/**'
+      - 'src/internal/buildcfg/**'
+      - 'src/internal/goexperiment/**'
+      - 'misc/nogc/api/**'
+      - 'misc/nogc/botapi/**'
+
+permissions:
+  contents: read
+
+jobs:
+  verify-native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: Linux AMD64
+            target: linux/amd64
+          - os: macos-latest
+            name: macOS Apple Silicon (ARM64)
+            target: darwin/arm64
+          - os: windows-latest
+            name: Windows AMD64
+            target: windows/amd64
+
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.name }}
+    timeout-minutes: 45
+    env:
+      GOEXPERIMENT: ''
+      GOTOOLCHAIN: local
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Go bootstrap
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+
+      - name: Build Go toolchain (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          GOROOT_BOOTSTRAP="$(go env GOROOT)"
+          export GOROOT_BOOTSTRAP
+          cd src
+          bash make.bash
+
+      - name: Build Go toolchain (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "delims=" %%i in ('go env GOROOT') do set "GOROOT_BOOTSTRAP=%%i"
+          if not defined GOROOT_BOOTSTRAP exit /b 1
+          cd src || exit /b 1
+          call make.bat || exit /b 1
+
+      # Git Bash on Windows runs the same native executables and checks.
+      - name: Run native hybridgc tests
+        shell: bash
+        env:
+          GOEXPERIMENT: hybridgc
+          CGO_ENABLED: '0'
+          EXPECTED_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          unset GOROOT
+          suffix=''
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix='.exe'; fi
+          go="./bin/go$suffix"
+          "$go" version
+          host="$("$go" env GOHOSTOS)/$("$go" env GOHOSTARCH)"
+          target="$("$go" env GOOS)/$("$go" env GOARCH)"
+          echo "Host $host, target $target, expected $EXPECTED_TARGET"
+          test "$host" = "$EXPECTED_TARGET"
+          test "$target" = "$host"
+          dir=src/cmd/compile/internal/test/testdata/nogc
+          "$go" run "$dir/hybridmap/main.go"
+          "$go" run "$dir/packet/main.go"
+          "$go" build -o "$RUNNER_TEMP/api-check$suffix" misc/nogc/api/main.go
+          "$go" -C misc/nogc/botapi test -mod=readonly -count=1 -timeout=2m .
+          # Request one memory sample and close stdin so the worker shuts down.
+          printf '\n' | "$go" -C misc/nogc/botapi run -mod=readonly . -worker
