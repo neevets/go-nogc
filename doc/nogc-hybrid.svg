@@ -42,31 +42,31 @@
 <path d="M692 312H938.0a4 4 0 0 1 4 4V334a4 4 0 0 1 -4 4H692Z" fill="#257de0"><title>Go 1.27.5: 2,836 B</title></path>
 <path d="M692 346H779.5a4 4 0 0 1 4 4V368a4 4 0 0 1 -4 4H692Z" fill="#008a17"><title>hybridgc: 1,038 B</title></path>
 <path d="M36 440H1044" stroke="#e4e6ee"/>
-<text class="f" x="36.0" y="54.0" font-size="30" font-weight="400" fill="#15132b" text-anchor="start">Mixed HTTP/1.1 traffic, Go collector on</text>
-<text class="i" x="36.0" y="84.0" font-size="15" font-weight="400" fill="#5d6473" text-anchor="start">Linux amd64  ·  1,000,000 requests  ·  16 clients  ·  75% certified routes, 25% dynamic</text>
-<text class="i" x="330.0" y="153.0" font-size="14" font-weight="600" fill="#15132b" text-anchor="start">Go 1.27.5</text>
-<text class="i" x="470.0" y="153.0" font-size="14" font-weight="600" fill="#15132b" text-anchor="start">hybridgc</text>
-<text class="f" x="36.0" y="154.0" font-size="19" font-weight="400" fill="#15132b" text-anchor="start">Server RSS, MiB</text>
-<text class="i" x="66.0" y="390.5" font-size="13" font-weight="400" fill="#5d6473" text-anchor="end" font-feature-settings="'tnum'">0</text>
-<text class="i" x="66.0" y="339.0" font-size="13" font-weight="400" fill="#5d6473" text-anchor="end" font-feature-settings="'tnum'">5</text>
-<text class="i" x="66.0" y="287.5" font-size="13" font-weight="400" fill="#5d6473" text-anchor="end" font-feature-settings="'tnum'">10</text>
-<text class="i" x="66.0" y="236.0" font-size="13" font-weight="400" fill="#5d6473" text-anchor="end" font-feature-settings="'tnum'">15</text>
-<text class="i" x="66.0" y="184.5" font-size="13" font-weight="400" fill="#5d6473" text-anchor="end" font-feature-settings="'tnum'">20</text>
-<text class="i" x="78.0" y="410.0" font-size="13" font-weight="400" fill="#5d6473" text-anchor="middle" font-feature-settings="'tnum'">0</text>
-<text class="i" x="182.4" y="410.0" font-size="13" font-weight="400" fill="#5d6473" text-anchor="middle" font-feature-settings="'tnum'">200k</text>
-<text class="i" x="286.8" y="410.0" font-size="13" font-weight="400" fill="#5d6473" text-anchor="middle" font-feature-settings="'tnum'">400k</text>
-<text class="i" x="391.2" y="410.0" font-size="13" font-weight="400" fill="#5d6473" text-anchor="middle" font-feature-settings="'tnum'">600k</text>
-<text class="i" x="495.6" y="410.0" font-size="13" font-weight="400" fill="#5d6473" text-anchor="middle" font-feature-settings="'tnum'">800k</text>
-<text class="i" x="600.0" y="410.0" font-size="13" font-weight="400" fill="#5d6473" text-anchor="middle" font-feature-settings="'tnum'">1M</text>
-<text class="i" x="600.0" y="430.0" font-size="12" font-weight="400" fill="#5d6473" text-anchor="end">requests served</text>
-<text class="i" x="339.0" y="206.8" font-size="13" font-weight="600" fill="#15132b" text-anchor="middle">Both builds hold steady near 14 MiB</text>
-<text class="f" x="692.0" y="154.0" font-size="19" font-weight="400" fill="#15132b" text-anchor="start">GC cycles</text>
-<text class="f" x="952.0" y="192.0" font-size="18" font-weight="400" fill="#15132b" text-anchor="start">1,154</text>
-<text class="f" x="789.1" y="226.0" font-size="18" font-weight="400" fill="#15132b" text-anchor="start">402</text>
-<text class="i" x="837.1" y="226.0" font-size="14" font-weight="600" fill="#5d6473" text-anchor="start">−65%</text>
-<text class="f" x="692.0" y="294.0" font-size="19" font-weight="400" fill="#15132b" text-anchor="start">Allocated per request</text>
-<text class="f" x="952.0" y="332.0" font-size="18" font-weight="400" fill="#15132b" text-anchor="start">2,836 B</text>
-<text class="f" x="793.5" y="366.0" font-size="18" font-weight="400" fill="#15132b" text-anchor="start">1,038 B</text>
-<text class="i" x="871.5" y="366.0" font-size="14" font-weight="600" fill="#5d6473" text-anchor="start">−63%</text>
-<text class="i" x="36.0" y="468.0" font-size="13" font-weight="400" fill="#5d6473" text-anchor="start">Median of three runs per build. The two forced collections used to measure retained memory are excluded.</text>
+<text class="f" x="36.0" y="54.0" font-size="30" font-weight="400" fill="#000000" text-anchor="start">Mixed HTTP/1.1 traffic, Go collector on</text>
+<text class="i" x="36.0" y="84.0" font-size="15" font-weight="400" fill="#000000" text-anchor="start">Linux amd64  ·  1,000,000 requests  ·  16 clients  ·  75% certified routes, 25% dynamic</text>
+<text class="i" x="330.0" y="153.0" font-size="14" font-weight="600" fill="#000000" text-anchor="start">Go 1.27.5</text>
+<text class="i" x="470.0" y="153.0" font-size="14" font-weight="600" fill="#000000" text-anchor="start">hybridgc</text>
+<text class="f" x="36.0" y="154.0" font-size="19" font-weight="400" fill="#000000" text-anchor="start">Server RSS, MiB</text>
+<text class="i" x="66.0" y="390.5" font-size="13" font-weight="400" fill="#000000" text-anchor="end" font-feature-settings="'tnum'">0</text>
+<text class="i" x="66.0" y="339.0" font-size="13" font-weight="400" fill="#000000" text-anchor="end" font-feature-settings="'tnum'">5</text>
+<text class="i" x="66.0" y="287.5" font-size="13" font-weight="400" fill="#000000" text-anchor="end" font-feature-settings="'tnum'">10</text>
+<text class="i" x="66.0" y="236.0" font-size="13" font-weight="400" fill="#000000" text-anchor="end" font-feature-settings="'tnum'">15</text>
+<text class="i" x="66.0" y="184.5" font-size="13" font-weight="400" fill="#000000" text-anchor="end" font-feature-settings="'tnum'">20</text>
+<text class="i" x="78.0" y="410.0" font-size="13" font-weight="400" fill="#000000" text-anchor="middle" font-feature-settings="'tnum'">0</text>
+<text class="i" x="182.4" y="410.0" font-size="13" font-weight="400" fill="#000000" text-anchor="middle" font-feature-settings="'tnum'">200k</text>
+<text class="i" x="286.8" y="410.0" font-size="13" font-weight="400" fill="#000000" text-anchor="middle" font-feature-settings="'tnum'">400k</text>
+<text class="i" x="391.2" y="410.0" font-size="13" font-weight="400" fill="#000000" text-anchor="middle" font-feature-settings="'tnum'">600k</text>
+<text class="i" x="495.6" y="410.0" font-size="13" font-weight="400" fill="#000000" text-anchor="middle" font-feature-settings="'tnum'">800k</text>
+<text class="i" x="600.0" y="410.0" font-size="13" font-weight="400" fill="#000000" text-anchor="middle" font-feature-settings="'tnum'">1M</text>
+<text class="i" x="600.0" y="430.0" font-size="12" font-weight="400" fill="#000000" text-anchor="end">requests served</text>
+<text class="i" x="339.0" y="206.8" font-size="13" font-weight="600" fill="#000000" text-anchor="middle">Both builds hold steady near 14 MiB</text>
+<text class="f" x="692.0" y="154.0" font-size="19" font-weight="400" fill="#000000" text-anchor="start">GC cycles</text>
+<text class="f" x="952.0" y="192.0" font-size="18" font-weight="400" fill="#000000" text-anchor="start">1,154</text>
+<text class="f" x="789.1" y="226.0" font-size="18" font-weight="400" fill="#000000" text-anchor="start">402</text>
+<text class="i" x="837.1" y="226.0" font-size="14" font-weight="600" fill="#000000" text-anchor="start">−65%</text>
+<text class="f" x="692.0" y="294.0" font-size="19" font-weight="400" fill="#000000" text-anchor="start">Allocated per request</text>
+<text class="f" x="952.0" y="332.0" font-size="18" font-weight="400" fill="#000000" text-anchor="start">2,836 B</text>
+<text class="f" x="793.5" y="366.0" font-size="18" font-weight="400" fill="#000000" text-anchor="start">1,038 B</text>
+<text class="i" x="871.5" y="366.0" font-size="14" font-weight="600" fill="#000000" text-anchor="start">−63%</text>
+<text class="i" x="36.0" y="468.0" font-size="13" font-weight="400" fill="#000000" text-anchor="start">Median of three runs per build. The two forced collections used to measure retained memory are excluded.</text>
 </svg>
