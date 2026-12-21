@@ -73,6 +73,8 @@ Both servers ran at the same time on one Oracle Cloud VM, at 250 requests per se
 
 ### Mixed HTTP traffic (hybridgc)
 
+This chart and these numbers are the earlier baseline at commit `439bc3b`
+
 ![Server memory, GC cycles and allocated bytes on mixed HTTP traffic](doc/nogc-hybrid.svg)
 
 - Both builds use about 14 MiB
