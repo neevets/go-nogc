@@ -143,8 +143,10 @@ func ParseGOEXPERIMENT(goos, goarch, goexp string) (*ExperimentFlags, error) {
 		if flags.NoGC || flags.ProcessHeap {
 			return nil, fmt.Errorf("GOEXPERIMENT=hybridgc cannot be combined with nogc or processheap")
 		}
-		if goos != "linux" || goarch != "amd64" {
-			return nil, fmt.Errorf("GOEXPERIMENT=hybridgc requires linux/amd64, got %s/%s", goos, goarch)
+		switch goos + "/" + goarch {
+		case "linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64":
+		default:
+			return nil, fmt.Errorf("GOEXPERIMENT=hybridgc unsupported on %s/%s", goos, goarch)
 		}
 	}
 	if flags.ProcessHeap {

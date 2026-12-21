@@ -179,7 +179,8 @@ func ParseFlags() {
 
 	Debug.ConcurrentOk = true
 	Debug.CompressInstructions = 1
-	if buildcfg.Experiment.HybridGC {
+	nativeRegions := buildcfg.GOOS == "linux" && buildcfg.GOARCH == "amd64"
+	if buildcfg.Experiment.HybridGC && nativeRegions {
 		Debug.HTTPOwnership = 1
 	}
 	Debug.MaxShapeLen = 500
@@ -252,7 +253,11 @@ func ParseFlags() {
 	// The race detector needs synchronization visible to it. Keep raw
 	// region borrowing off under instrumentation. Typed slots stay active.
 	if (buildcfg.Experiment.ProcessHeap || buildcfg.Experiment.HybridGC) && !Flag.Std && !Flag.Race && !Flag.ASan && !Flag.MSan {
-		Debug.NoGCStack, Debug.NoGCRegion = 1, 2
+		Debug.NoGCStack, Debug.NoGCRegion = 1, 1
+		// The portable pool falls back to the GC heap on overflow.
+		if nativeRegions {
+			Debug.NoGCRegion = 2
+		}
 		Debug.ConcurrentOk = false
 	}
 	Ctxt.Std = Flag.Std

@@ -1,10 +1,14 @@
 # Fiber and Disgo workload
 
-Linux/amd64, Go 1.27.5. This standalone module pins Fiber v3.8.0 and
+Go 1.27.5. This standalone module pins Fiber v3.8.0 and
 Disgo v0.20.0. Its dependencies stay outside the toolchain bootstrap.
 The first build needs the modules in the cache or access to a Go proxy.
 The tests use loopback and synthetic Gateway frames. They require no
 credentials, Discord connection, database or external HTTP endpoint.
+
+The paired controller requires Linux for process control and RSS sampling.
+On macOS and Windows the executable exposes the same loopback server with
+`-worker` only. Cross-compilation checks linking, not native execution.
 
 ## Run tests and benchmarks
 

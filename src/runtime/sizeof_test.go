@@ -5,7 +5,9 @@
 package runtime_test
 
 import (
+	"internal/goarch"
 	"internal/goexperiment"
+	"internal/goos"
 	"reflect"
 	"runtime"
 	"testing"
@@ -17,8 +19,8 @@ import (
 func TestSizeof(t *testing.T) {
 	const _64bit = unsafe.Sizeof(uintptr(0)) == 8
 	const xreg = unsafe.Sizeof(runtime.XRegPerG{}) // Varies per architecture
-	// Only processheap and hybridgc on linux/amd64 has per-G HTTP loan state.
-	const requestBytes = 56*(goexperiment.ProcessHeapInt+goexperiment.HybridGCInt) + unsafe.Sizeof(runtime.HTTPPrivateState{})
+	// Only linux/amd64 includes per-G HTTP loan state.
+	const requestBytes = 56*goos.IsLinux*goarch.IsAmd64*(goexperiment.ProcessHeapInt+goexperiment.HybridGCInt) + unsafe.Sizeof(runtime.HTTPPrivateState{})
 	var tests = []struct {
 		val    any     // type as a value
 		_32bit uintptr // size on 32bit platforms

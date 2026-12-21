@@ -222,7 +222,12 @@ func TestHybridGCExperiment(t *testing.T) {
 			t.Errorf("unexpected hybridgc setting for %s: %v, %v", name, f, err)
 		}
 	}
-	for _, test := range [][3]string{{"linux", "amd64", "nogc,hybridgc"}, {"linux", "amd64", "hybridgc,processheap"}, {"linux", "arm64", "hybridgc"}, {"windows", "amd64", "hybridgc"}} {
+	for _, target := range [][2]string{{"linux", "arm64"}, {"darwin", "amd64"}, {"darwin", "arm64"}, {"windows", "amd64"}} {
+		if f, err := ParseGOEXPERIMENT(target[0], target[1], "hybridgc"); err != nil || !f.HybridGC {
+			t.Errorf("%v: %v", target, err)
+		}
+	}
+	for _, test := range [][3]string{{"linux", "amd64", "nogc,hybridgc"}, {"linux", "amd64", "hybridgc,processheap"}, {"linux", "386", "hybridgc"}, {"windows", "arm64", "hybridgc"}, {"freebsd", "amd64", "hybridgc"}} {
 		if _, err := ParseGOEXPERIMENT(test[0], test[1], test[2]); err == nil {
 			t.Errorf("accepted incompatible configuration %v", test)
 		}
