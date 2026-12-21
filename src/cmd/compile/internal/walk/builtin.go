@@ -9,6 +9,7 @@ import (
 	"go/constant"
 	"go/token"
 	"internal/abi"
+	"internal/buildcfg"
 	"strings"
 
 	"cmd/compile/internal/base"
@@ -506,16 +507,27 @@ func walkMakeSlice(n *ir.MakeExpr, init *ir.Nodes) ir.Node {
 		if K > 0 {                          // skip if elem size is too big.
 			nif := ir.NewIfStmt(base.Pos, ir.NewBinaryExpr(base.Pos, ir.OLE, typecheck.Conv(cap, types.Types[types.TUINT64]), ir.NewInt(base.Pos, K)), nil, nil)
 
-			// cap is in bounds after the K check, but len might not be.
-			// (Note that the slicing below would generate a panic for
-			// the same bad cases, but we want makeslice panics, not
-			// regular slicing panics.)
-			lenCap := ir.NewIfStmt(base.Pos, ir.NewBinaryExpr(base.Pos, ir.OGT, typecheck.Conv(len, types.Types[types.TUINT64]), typecheck.Conv(cap, types.Types[types.TUINT64])), nil, nil)
-			lenZero := ir.NewIfStmt(base.Pos, ir.NewBinaryExpr(base.Pos, ir.OLT, len, ir.NewInt(base.Pos, 0)), nil, nil)
-			lenZero.Body.Append(mkcall("panicmakeslicelen", nil, &lenZero.Body))
-			lenCap.Body.Append(lenZero)
-			lenCap.Body.Append(mkcall("panicmakeslicecap", nil, &lenCap.Body))
-			nif.Body.Append(lenCap)
+			// A proven byte bound leaves only invalid sizes outside the
+			// stack path. Standalone panic runs defers and terminates with
+			// no recoverable value. Keep both unsigned checks (including
+			// negative sizes) without linking the general heap fallback.
+			standaloneBound := buildcfg.Experiment.NoGC && bound > 0
+			if standaloneBound {
+				fits := ir.NewBinaryExpr(base.Pos, ir.OLE, typecheck.Conv(len, types.Types[types.TUINT64]), typecheck.Conv(cap, types.Types[types.TUINT64]))
+				nif.Cond = ir.NewLogicalExpr(base.Pos, ir.OANDAND, nif.Cond, fits)
+				nif.Else.Append(mkcall("gopanic", nil, &nif.Else, typecheck.NodNil()))
+			} else {
+				// cap is in bounds after the K check, but len might not be.
+				// (Note that the slicing below would generate a panic for
+				// the same bad cases, but we want makeslice panics, not
+				// regular slicing panics.)
+				lenCap := ir.NewIfStmt(base.Pos, ir.NewBinaryExpr(base.Pos, ir.OGT, typecheck.Conv(len, types.Types[types.TUINT64]), typecheck.Conv(cap, types.Types[types.TUINT64])), nil, nil)
+				lenZero := ir.NewIfStmt(base.Pos, ir.NewBinaryExpr(base.Pos, ir.OLT, len, ir.NewInt(base.Pos, 0)), nil, nil)
+				lenZero.Body.Append(mkcall("panicmakeslicelen", nil, &lenZero.Body))
+				lenCap.Body.Append(lenZero)
+				lenCap.Body.Append(mkcall("panicmakeslicecap", nil, &lenCap.Body))
+				nif.Body.Append(lenCap)
+			}
 
 			t := types.NewArray(t.Elem(), K) // [K]E
 			// Wrap in a struct containing a [0]uintptr field to force
@@ -553,6 +565,9 @@ func walkMakeSlice(n *ir.MakeExpr, init *ir.Nodes) ir.Node {
 			}
 			appendWalkStmt(init, typecheck.Stmt(nif))
 
+			if standaloneBound {
+				return slice
+			}
 			// Put makeslice call below in the else branch.
 			init = &nif.Else
 		}

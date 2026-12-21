@@ -21,6 +21,15 @@ func nested(size, depth int) {
 	}
 }
 
+// Invalid sizes must still unwind user defers when the compiler
+// replaces the heap fallback with a direct standalone panic.
+//
+//go:noinline
+func bounded(length, capacity int) {
+	b := make([]byte, length, min(capacity, 1500))
+	println(len(b), cap(b))
+}
+
 //go:noinline
 func observe(n int) {
 	var b []byte
@@ -40,6 +49,12 @@ func observe(n int) {
 	}()
 	if mode == "negative" {
 		nested(-1, 1)
+	}
+	if mode == "negativecap" {
+		bounded(0, -1)
+	}
+	if mode == "shortcap" {
+		bounded(1501, n)
 	}
 	if mode == "panic" || mode == "repanic" {
 		panic("unwind")

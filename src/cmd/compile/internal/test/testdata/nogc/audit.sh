@@ -130,11 +130,11 @@ grep -F runtime.writeBarrier "$tmp/control.s"
 if grep -E 'runtime\.(writeBarrier|gcWriteBarrier)' "$tmp/store.s"; then exit 1; fi
 
 # Check order, live views, recursive pool exhaustion and bounded stack.
-for mode in return panic repanic bounds negative stack oom; do
+for mode in return panic repanic bounds negative negativecap shortcap stack oom; do
     src=cleanup
     case "$mode" in
         return) status=0; expected=$(printf 'second\nfirst\nreturned\nouter') ;;
-        panic|repanic|bounds|negative) status=2; expected=$(printf 'second\nfirst\nouter\npanic: standalone Go program terminated') ;;
+        panic|repanic|bounds|negative|negativecap|shortcap) status=2; expected=$(printf 'second\nfirst\nouter\npanic: standalone Go program terminated') ;;
         oom) status=2; expected= ;;
         stack) src=stack; status=70; expected= ;;
     esac
@@ -152,7 +152,7 @@ done
 # mapping loans. Twelve warm cache entries survive each complete batch.
 # observe takes one last cached mapping. Finish must drain all twelve.
 balance='nogcstats slots=33792 releases=33792 mmap=33932 hits=1525 returns=1537 munmap=33932 peak=1576960 live=0 cached=0'
-for mode in return panic repanic negative bounds; do
+for mode in return panic repanic negative negativecap shortcap bounds; do
     standalone build -tags=nogcstats -ldflags="-X=main.mode=$mode" -o "$tmp/stats" "$dir/standalone/cleanup.go"
     rc=0
     timeout 10 "$tmp/stats" >"$tmp/counts" 2>&1 || rc=$?

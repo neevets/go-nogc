@@ -2329,6 +2329,24 @@ arena, C is private requests and D is private strings and logging.
 
 ### Go regression checks
 
+After the bounded slice change on top of `35d62ea8`, the Linux/amd64
+[compatibility runner](../src/cmd/compile/internal/test/testdata/nogc/compatibility.sh)
+ran the same 144 top-level `// run` programs in each profile. One AIX
+program was skipped. The normal fork and hybridgc passed all 144.
+Strict nogc passed 23, rejected 103 during compilation and rejected 18
+at link time. No standalone executable failed after linking in this set.
+
+Processheap passed 136. Six programs panicked on GC or finalizer assertions,
+`gc2.go` reported too many live objects and `heapsampling.go` ran out of
+memory under the 2,500,000 KiB virtual memory limit. In `init1.go` the
+program kept replacing one global slice with a fresh 1 MiB copy. It
+measured a rise of about 1,000 MiB in runtime Sys and zero collections.
+Sys includes reserved memory and differs from resident memory. The runner
+reports these eight known failures and checks their diagnostics. Unexpected
+failures, including panics in strict programs, fail the run.
+
+The following table records the earlier checks.
+
 | Selection | Regular fork | processheap | Strict nogc |
 | --- | ---: | ---: | ---: |
 | Top-level upstream run recipes | 144/144 | 136/144 | 23/144 |

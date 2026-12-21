@@ -83,6 +83,14 @@ Returning `header` also keeps the ordinary escape behavior.
 - Runtime compilation, `//go:nosplit` functions and `-N` skip this optimization.
   Larger frames can still increase stack growth costs in deeply nested calls.
 
+For standalone `nogc`, a selected bounded buffer such as
+`make([]byte, n, min(c, 1500))` cannot need a larger backing array.
+The compiler checks both capacity and length before slicing. Invalid
+sizes take the standalone panic path, which runs defers and exits.
+Keeping a call to `runtime.makeslice` on that branch used to make the
+linker reject even valid calls. The other profiles keep the ordinary
+Go panic diagnostics.
+
 ### Dynamic byte slices
 
 **`-d=nogcregion`** changes the allocation path for local byte slices whose
@@ -205,6 +213,28 @@ GOMAXPROCS=1 ./bin/go run -gcflags=-d=nogcstack,nogcregion=2,nogcstrict "$stress
 GOMAXPROCS=1 ./bin/go run -gcflags=-d=nogcstack,nogcregion=2,nogcstrict "$stress" -overflow
 sh "$tests/testdata/nogc/audit.sh"
 ```
+
+For an additional compile and run check, use a fresh build cache after
+rebuilding a compiler with the same release version. Run from the fork root.
+
+```sh
+export GOCACHE="$(mktemp -d)"
+STOCK_GO=/opt/go1.27.5/bin/go python3 misc/nogc/compilerstress.py
+sh src/cmd/compile/internal/test/testdata/nogc/compatibility.sh
+```
+
+[compilerstress.py](../misc/nogc/compilerstress.py) generates 512 functions
+with signed limits, masks, dynamic buffers and string snapshots. It checks
+17 sizes through 131,073 bytes, including stack and region boundaries.
+Each of the four fork profiles must produce the same checksum three times.
+Set `STOCK_GO` to include an independent Go installation. Only the standalone
+executable runs under a 16 MiB address-space limit. This limit does not
+measure RSS or apply to the build tools.
+
+The compatibility script compares upstream top-level `// run` programs
+against the ordinary fork. Compiler and linker rejections are listed
+separately from panics, signals and memory exhaustion. A rejection still
+counts against the pass rate. See [the results and scope](nogc-audit.md#go-regression-checks).
 
 The recursive static-pool test holds 256 small buffers and eight 64 KiB
 buffers simultaneously. Its 25 iterations count as one measured batch, so
