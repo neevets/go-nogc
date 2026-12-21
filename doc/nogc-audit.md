@@ -103,6 +103,131 @@ changes. It is mutually exclusive with `processheap` and `nogc`. The build
 driver rejects a manual `goexperiment.hybridgc` tag. The compiler's full
 version separates hybrid build artifacts in the cache.
 
+### GC stress, fuzzing and self-hosting
+
+These checks ran on Linux/amd64 with Go 1.27.5, `GOMAXPROCS=2` and
+`CGO_ENABLED=0` except for the race build. The compiler sources were at [70215fac](https://github.com/neevets/go-nogc/commit/70215facaadcb644b5711e57a741cb73b88a6b81).
+The tests below exercise specific workloads. They cannot rule out every
+dangling pointer, stale read or source of nondeterminism.
+
+| Check | Observation |
+| --- | --- |
+| GC stress | `encoding/json`, `misc/nogc/botapi`, the `hybridmap` executable and `net/http -short` passed with `GOGC=1` and `GODEBUG=gccheckmark=1,clobberfree=1,invalidptr=1`. The request arena retained 10,000 snapshots across 20,000 loans, 10,000 spills and 90 GC cycles. |
+| Fuzzing | Three minutes per target with one worker. `FuzzUnmarshalJSON` completed 522,188 executions and `FuzzHybridJSONSlot` completed 65,338. Neither reported a failure. |
+| Self-hosting | All four stage 2 and stage 3 executables matched byte for byte with both `sha256sum` and `cmp`. |
+| Caddy | Caddy v2.11.9 handled 10,000 simultaneous reverse proxy requests. All replies matched, with no server panic or unexpected status. |
+
+The [HTTP fuzz test](../src/net/http/requestjson_fuzz_linux_amd64_test.go)
+sends two POSTs over one HTTP/1 connection. It compares the first response
+with a decoder outside the handler, then checks the exact response to a
+fixed request with missing fields. Counters check for slot reuse and
+reject fallback. Seeds include malformed JSON, truncated arrays and
+invalid UTF-8. The test covers bodies of 1–8,192 bytes with valid HTTP
+framing. All seven seeds also passed under the GC settings below.
+A separate race build passed the seeds, map traffic and JSON retention tests.
+
+#### Reproducing the GC and fuzz tests
+
+Run from the fork root with a built toolchain. The `-exec` wrapper applies
+the GC settings to the test executables. The fuzz runs use normal GC
+settings and the standard library module as their working directory.
+
+```sh
+export GOROOT="$PWD" GOTOOLCHAIN=local GOEXPERIMENT=hybridgc CGO_ENABLED=0 GOMAXPROCS=2
+go="$GOROOT/bin/go"
+stress='env GOGC=1 GODEBUG=gccheckmark=1,clobberfree=1,invalidptr=1 GOEXPERIMENT=hybridgc'
+"$go" test -count=1 -exec="$stress" encoding/json
+(cd misc/nogc/botapi && "$go" test -mod=readonly -count=1 -exec="$stress" ./...)
+"$go" test -count=1 -exec="$stress" -short net/http
+"$go" test -count=1 -exec="$stress" -short -tags=httpownershiptest \
+  -run '^Test(HTTPPrivate|Hybrid|RequestArena)|^FuzzHybridJSONSlot$' net/http encoding/json
+CGO_ENABLED=1 "$go" test -race -count=1 -tags=httpownershiptest \
+  -run '^(FuzzHybridJSONSlot|TestHybridJSONMapTraffic|TestHTTPPrivateJSONRetention)$' net/http
+dir=src/cmd/compile/internal/test/testdata/nogc
+"$go" run -exec="$stress" "$dir/hybridmap/main.go"
+"$go" run -exec="$stress" -tags=processheapstats "$dir/requestarena/main.go"
+(cd src/encoding/json && "$go" test -run='^$' -fuzz=FuzzUnmarshal -fuzztime=3m -parallel=1 .)
+(cd src/net/http && "$go" test -tags=httpownershiptest -run='^$' \
+  -fuzz='^FuzzHybridJSONSlot$' -fuzztime=3m -parallel=1 .)
+```
+
+#### Comparing independent toolchain builds
+
+Stage 1 used `src/make.bash` with the official Go 1.27.5 bootstrap and
+an empty `GOEXPERIMENT`. Each subsequent build used the preceding
+stage's driver, assembler, compiler and linker with `GOEXPERIMENT=hybridgc`.
+Both builds forced recompilation with `-a` and used the same sources and
+flags. Each build trace recorded 605 invocations of the preceding compiler.
+The comparison covers complete executables, including Go build IDs.
+
+| Binary | SHA-256 for stages 2 and 3 |
+| --- | --- |
+| `go` | `a0d45e7177c5fbfdbb14d684d59cd37e44828f05dc9fcb820898759bfbb396a2` |
+| `compile` | `f9b899def416739a4b7a0230b23b297febb36d41cf6d8245d4bb3f071b541b89` |
+| `asm` | `113da303a9e33531f7451cb422c3c2fae98364103fd00ce6f1830540ce4154d8` |
+| `link` | `6d86b490d7fe9355c50dce5479cfdea1c0bc437137b84fe4a59821e2e7cc413b` |
+
+To repeat in a clean checkout, set `GOROOT_BOOTSTRAP` to the absolute path
+of a stock Go 1.27.5 installation. Run this in a fresh shell from the
+repository root.
+
+```bash
+set -eu
+export GOTOOLCHAIN=local GOENV=off CGO_ENABLED=0 GOMAXPROCS=2 GOEXPERIMENT=
+export GOROOT="$PWD" GOROOT_BOOTSTRAP
+(cd src && bash make.bash)
+export GOEXPERIMENT=hybridgc
+work=$(mktemp -d)
+tools=pkg/tool/linux_amd64
+for n in 2 3; do
+    out="$work/s$n"
+    mkdir -p "$out/bin" "$out/$tools" "$out/raw"
+    for path in src lib pkg/include VERSION go.env; do
+        ln -s "$PWD/$path" "$out/$path"
+    done
+    go="$GOROOT/bin/go"
+    (cd "$GOROOT/src" && "$go" build -a -trimpath -buildvcs=false \
+        -o "$out/raw/" cmd/go cmd/asm cmd/compile cmd/link)
+    ln "$out/raw/go" "$out/bin/go"
+    for tool in asm compile link; do ln "$out/raw/$tool" "$out/$tools/$tool"; done
+    if [ "$n" = 2 ]; then
+        (cd "$GOROOT/src" && "$go" build -trimpath -buildvcs=false -o "$out/$tools/preprofile" cmd/preprofile)
+    fi
+    (cd "$out/raw" && sha256sum go compile asm link) > "$out/sha256.txt"
+    export GOROOT="$out"
+done
+diff -u "$work/s2/sha256.txt" "$work/s3/sha256.txt"
+for tool in go compile asm link; do cmp "$work/s2/raw/$tool" "$work/s3/raw/$tool"; done
+```
+
+#### Caddy reverse proxy
+
+The [Caddy check](../misc/nogc/caddycheck/caddy_test.go) reads Go build
+metadata before starting the server. The CLI printed `unknown`, so the
+version came from the embedded main module
+[`v2.11.9`](https://github.com/caddyserver/caddy/tree/v2.11.9)
+with checksum `h1:bhZtcRKQOq0fuLvEgCdPYvUxXyGn9kzjG4lh2332DTE=`.
+Stock Go ran the client and upstream on loopback. Caddy accepted HTTP/1
+requests and forwarded them over cleartext HTTP/2. The upstream held
+every response until it had 10,000 distinct requests active at once.
+The client checked every status and JSON ID, plus Caddy's own JSON
+response and a static file before and after the batch. The check also
+examined server output for panics and required a clean shutdown.
+
+Set `STOCK_GO` to an absolute path to the stock Go binary. The test
+used a per-process file descriptor limit of 16,384. Run these commands
+from the fork root.
+
+```sh
+out=$(mktemp -d)
+export GOMAXPROCS=2
+GOBIN="$out" CGO_ENABLED=0 GOTOOLCHAIN=local GOEXPERIMENT=hybridgc \
+  ./bin/go install -buildvcs=false github.com/caddyserver/caddy/v2/cmd/caddy@v2.11.9
+(cd misc/nogc/caddycheck && unset GOROOT && \
+  CADDY_BIN="$out/caddy" GOEXPERIMENT= CGO_ENABLED=0 GOTOOLCHAIN=local \
+  "$STOCK_GO" test -count=1 -v -timeout=4m .)
+```
+
 ### Memory and ownership
 
 * The compiler defaults to `nogcstack` and `nogcregion=2` for eligible

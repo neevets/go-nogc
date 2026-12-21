@@ -61,6 +61,12 @@ the native HTTP/1 and TCP slot optimizations. The paired soak controller
 reads Linux process statistics. The macOS and Windows builds expose
 the worker only.
 
+The [Linux/amd64 stress tests](doc/nogc-audit.md#gc-stress-fuzzing-and-self-hosting)
+passed under `GOGC=1`. Separate JSON and HTTP fuzz runs found no failures.
+Two successive `hybridgc` builds produced byte-identical `go`, `compile`,
+`asm` and `link` binaries. Caddy v2.11.9 served 10,000 simultaneous proxy
+requests with every response verified.
+
 ## Compile-time & Binary Overhead
 
 Median of five Linux/amd64 builds per cell. Each warm build immediately
