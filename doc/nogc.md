@@ -82,7 +82,7 @@ func packet(n int) byte {
 | Flag | Above 64 KiB or no free slot |
 | --- | --- |
 | `-d=nogcregion` | Falls back to normal `runtime.makeslice` |
-| `-d=nogcregion=2` | Uses a zeroed OS mapping (Linux/amd64 only), and fails hard if mapping fails |
+| `-d=nogcregion=2` | Uses a zeroed OS mapping, Linux/amd64 only, and fails hard if mapping fails |
 
 - In OS mode a loop can reuse the same mapping until the function returns
 - Freed mappings go to small free lists of 4, 64 and 128 KiB that keep at most 784 KiB, and the rest is unmapped
@@ -152,7 +152,7 @@ file=src/cmd/compile/internal/test/nogc_test.go
 ./bin/go test -cpu=1 -count=7 -run='^$' -bench=NoGCPacket -benchtime=120ms -gcflags=-d=nogcstack,nogcregion=2 "$file"
 ```
 
-Median of seven runs on one CPU of a shared AMD EPYC 9V45, shown as ns per op / heap allocations per op ([previous fork](https://github.com/neevets/go-nogc/commit/093972cfb29fba51d48630ba872dd858a7329c0a))
+Median of seven runs on one CPU of a shared AMD EPYC 9V45, shown as ns per op / heap allocations per op, against the [previous fork](https://github.com/neevets/go-nogc/commit/093972cfb29fba51d48630ba872dd858a7329c0a)
 
 | Capacity | Bytes | Go 1.27.5 | Previous fork | Current pool | Current OS mode |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -203,7 +203,7 @@ func example() {
 - `b = append(b, ...)` grows in regions only when the compiler proves the slice is private
 - Local `map[uint64]int64` and `map[string]int64` work with reads, writes, `++`, `len` and `delete`, with string keys up to 64 bytes, and iteration and sharing are not supported
 - The map hash is fixed, so do not use it with keys an attacker controls
-- `strconv.Itoa`, `strconv.FormatInt` and private `strings.Builder` or `bytes.Buffer` up to 4,096 bytes also work ([example](../src/cmd/compile/internal/test/testdata/nogc/standalone/text.go))
+- `strconv.Itoa`, `strconv.FormatInt` and private `strings.Builder` or `bytes.Buffer` up to 4,096 bytes also work, see the [example](../src/cmd/compile/internal/test/testdata/nogc/standalone/text.go)
 - Maps, slices and strings share the limit of four sites per function, and none of this applies to normal Go or Windows
 
 ```sh
@@ -281,7 +281,7 @@ Reusing input strings and log arguments removed the old growth of about 160 byte
 
 ### Earlier short runs
 
-Older results, median of three runs of 100,000 requests, one request at a time per connection ([method](nogc-audit.md#third-party-load-audit) and [raw samples](nogc-load.csv))
+Older results, median of three runs of 100,000 requests, one request at a time per connection, with the [method](nogc-audit.md#third-party-load-audit) and [raw samples](nogc-load.csv)
 
 | Workload and build | Clients | Ops/s | p50 µs | p99 µs | p99.9 µs | Final RSS | GC cycles |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -302,7 +302,7 @@ Older results, median of three runs of 100,000 requests, one request at a time p
 - The [scope check](../src/cmd/compile/internal/test/testdata/nogc/scope/main.go) runs 10,000 messages and 10,000 RPC calls with 20,000 loans each and no spills, under GOGC=10 with checkmark
 - A typed pool keeps a private copy of response headers for up to 8 keys and 16 values
 - A [compiler proof](nogc-audit.md#http1-request-ownership) lets the server reuse the Request, URL, response, header maps and small slices on the same connection, and anything unproven keeps normal storage
-- A second proof reuses input bytes in a 1 KiB buffer plus small log and timestamp buffers ([rules](nogc-audit.md#reusing-http-input-strings-and-logging-arguments))
+- A second proof reuses input bytes in a 1 KiB buffer plus small log and timestamp buffers, following these [rules](nogc-audit.md#reusing-http-input-strings-and-logging-arguments)
 - In a counted run of one million requests, storage was reused 999,984 times and heap allocations fell from 9,001,937 to 1,991
 - The [retention tests](../src/net/http/requestslots_linux_amd64_test.go) check that saved data survives later requests
 

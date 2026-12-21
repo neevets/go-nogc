@@ -28,11 +28,11 @@ The same per-request memory now works for any loop that handles one piece of wor
 - net/rpc runs each call as one unit of work on its own
 - For WebSocket readers, queue consumers and similar loops, wrap each message in `scope.Run(func() { handle(msg) })`
 - Only buffers the compiler proves private use it, and everything else stays on the normal heap
-- The `scope` package exists only with hybridgc or processheap, so keep that call in a file with the matching build tag ([example](src/scope/doc.go))
+- The `scope` package exists only with hybridgc or processheap, so keep that call in a file with the matching build tag, as in this [example](src/scope/doc.go)
 
 ## Build
 
-On Linux/amd64, from the checkout root, with a Go bootstrap toolchain on PATH (we used Go 1.26.12)
+On Linux/amd64, from the checkout root, with a Go bootstrap toolchain on PATH, we used Go 1.26.12
 
 ```sh
 export GOEXPERIMENT= GOTOOLCHAIN=local
@@ -52,14 +52,14 @@ In your own module run `GOEXPERIMENT=hybridgc "$FORK_GO" build ./...`, add `-gcf
 
 ## Results
 
-### 24 hours side by side (hybridgc)
+### 24 hours side by side with hybridgc
 
 Both servers ran at the same time on one Oracle Cloud VM, at 250 requests per second each, from 20 to 21 December
 
 | 24 hours | Go 1.27.5 | hybridgc | Change |
 | --- | ---: | ---: | ---: |
 | Requests served | 21,594,658 | 21,594,818 | same |
-| Average memory (RSS) | 13,539 KiB | 13,668 KiB | +0.95% |
+| Average memory, RSS | 13,539 KiB | 13,668 KiB | +0.95% |
 | Allocations per request | 34.86 | 21.64 | -37.93% |
 | GC cycles | 26,532 | 21,792 | -17.87% |
 | Total GC pause | 25.9 s | 19.2 s | -25.74% |
@@ -71,7 +71,7 @@ Both servers ran at the same time on one Oracle Cloud VM, at 250 requests per se
 
 [Raw data](doc/nogc-soak.csv) and [how to run it yourself](misc/nogc/botapi/README.md#paired-24-hour-soak)
 
-### Mixed HTTP traffic (hybridgc)
+### Mixed HTTP traffic with hybridgc
 
 This chart and these numbers are the earlier baseline at commit `439bc3b`
 
@@ -83,14 +83,14 @@ This chart and these numbers are the earlier baseline at commit `439bc3b`
 
 [Details](doc/nogc-audit.md#hybrid-gc-on-linuxamd64) and [raw runs](doc/nogc-hybrid.csv)
 
-### JSON and bot workloads (hybridgc)
+### JSON and bot workloads with hybridgc
 
 - On POSTs with JSON lists the fork served 120,823 requests per second against 81,497, with 96 GC cycles instead of 1,527
 - With Fiber and Disgo it cut allocations by about 15%, with no clear change in speed
 
 [Details](doc/nogc-audit.md#slice-posts-and-bot-workloads), [HTTP runs](doc/nogc-hybrid.csv) and [Fiber and Disgo runs](doc/nogc-botapi.csv)
 
-### Bounded requests (processheap)
+### Bounded requests with processheap
 
 ![Earlier processheap measurements with bounded JSON POST bodies](doc/nogc-api.svg)
 
@@ -100,7 +100,7 @@ This chart and these numbers are the earlier baseline at commit `439bc3b`
 
 [Details](doc/nogc-audit.md#bounded-post-and-json-decoding)
 
-### Small standalone programs (nogc)
+### Small standalone programs with nogc
 
 ![Release file sizes for packet, library and text probes](doc/nogc-strict.svg)
 

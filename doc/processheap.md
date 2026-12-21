@@ -58,7 +58,7 @@ What [processheap.sh](../src/cmd/compile/internal/test/testdata/nogc/processheap
 - The second compiler builds a [net/http app](../src/cmd/compile/internal/test/testdata/nogc/processheap/main.go) where 8 clients send 1,000 requests to a real server
 - Every path, status and response is checked, and with GOGC=1, GOMEMLIMIT=2MiB, `runtime.GC` and `debug.FreeOSMemory` it saw zero GC cycles
 
-To keep the built tools, pass a new directory, then use that toolchain and set GOEXPERIMENT for each program (empty means normal Go with the collector)
+To keep the built tools, pass a new directory, then use that toolchain and set GOEXPERIMENT for each program, where empty means normal Go with the collector
 
 ```sh
 sh "$dir/processheap.sh" "$HOME/go-processheap"
@@ -81,9 +81,9 @@ GOEXPERIMENT=nogc "$fork" run "$dir/packet/main.go"
 | nogc | 23 | 121 | 16.0% |
 
 - This is a sample of programs, not a measure of how much of Go works
-- The 8 processheap failures (deferfin, gc2, heapsampling, init1, mallocfin, stackobj, stackobj3, tinyfin) test finalizers, liveness or heap size
+- The 8 processheap failures are deferfin, gc2, heapsampling, init1, mallocfin, stackobj, stackobj3 and tinyfin, and they test finalizers, liveness or heap size
 - In short net/http tests processheap passes 621 of 624, and normal Go passes all 624
-- The 3 failures wait for the collector: TestTransportPersistConnLeakNeverIdle, TestTransportPersistConnContextLeakMaxConnsPerHost and TestTransportGCRequest (a timeout)
+- The 3 failures wait for the collector: TestTransportPersistConnLeakNeverIdle, TestTransportPersistConnContextLeakMaxConnsPerHost and TestTransportGCRequest, which times out
 
 Both commands below are expected to fail until those lifetime issues are fixed
 

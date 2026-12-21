@@ -32,12 +32,12 @@ Median of five Linux/amd64 builds per cell, where a warm build comes right after
 
 | Workload | Metric | Go 1.27.5 | hybridgc | Change |
 | --- | --- | ---: | ---: | ---: |
-| api | Cold ms | 7,025.34 | 6,891.41 | -133.93 (-1.91%) |
-| api | Warm ms | 286.49 | 278.89 | -7.60 (-2.65%) |
-| api | Binary bytes | 9,848,046 | 9,933,601 | +85,555 (+0.87%) |
-| botapi | Cold ms | 10,413.79 | 12,207.64 | +1,793.85 (+17.23%) |
-| botapi | Warm ms | 446.67 | 574.12 | +127.45 (+28.53%) |
-| botapi | Binary bytes | 15,998,978 | 16,110,306 | +111,328 (+0.70%) |
+| api | Cold ms | 7,025.34 | 6,891.41 | -133.93, -1.91% |
+| api | Warm ms | 286.49 | 278.89 | -7.60, -2.65% |
+| api | Binary bytes | 9,848,046 | 9,933,601 | +85,555, +0.87% |
+| botapi | Cold ms | 10,413.79 | 12,207.64 | +1,793.85, +17.23% |
+| botapi | Warm ms | 446.67 | 574.12 | +127.45, +28.53% |
+| botapi | Binary bytes | 15,998,978 | 16,110,306 | +111,328, +0.70% |
 
 [All 40 builds](nogc-buildcost.csv), [measurement script](../misc/nogc/buildcost.py) and [cross-build checks](../misc/nogc/cross-hybrid.sh)
 
@@ -162,7 +162,7 @@ GOBIN="$out" CGO_ENABLED=0 GOTOOLCHAIN=local GOEXPERIMENT=hybridgc \
 
 - The compiler turns on `nogcstack` and `nogcregion=2` for app code, and only proven pointer-free bytes and snapshots use raw regions
 - The serving goroutine can borrow a lazy 64 KiB slab, oversized requests use the per-function allocator and child goroutines never inherit the loan
-- `httpownership=1` runs the handler analysis on its own, and an unknown handler keeps a normal request ([ownership rules](#http1-request-ownership), [bounded POST limits](#bounded-post-and-json-decoding))
+- `httpownership=1` runs the handler analysis on its own, and an unknown handler keeps a normal request, see the [ownership rules](#http1-request-ownership) and [bounded POST limits](#bounded-post-and-json-decoding)
 - A proven JSON encode or decode borrows one typed scratch record from its connection, all its pointers stay visible to the collector and it is cleared before reuse
 - Buffers above 64 KiB are dropped, errors throw the record away and decoded text uses a separate 4 KiB buffer cleared at the end of the request
 - This skips shared pool lookups without pinning a goroutine to a P, and the numbers below do not isolate the speed of this change
@@ -189,7 +189,7 @@ The [fixture](../src/cmd/compile/internal/test/testdata/nogc/hybridmap/main.go) 
 
 #### Paired benchmark results
 
-Real Fiber v3.8.0 and Disgo v0.20.0 with synthetic Gateway messages ([commands](../misc/nogc/botapi/README.md#run-tests-and-benchmarks)), six fresh processes of 100,000 operations per build, GOMAXPROCS=8, medians on a shared AMD EPYC 9V45
+Real Fiber v3.8.0 and Disgo v0.20.0 with synthetic Gateway messages using these [commands](../misc/nogc/botapi/README.md#run-tests-and-benchmarks), six fresh processes of 100,000 operations per build, GOMAXPROCS=8, medians on a shared AMD EPYC 9V45
 
 | Workload | Build | ns/op | B/op | Allocations/op | Heap before to after, B | p50 µs | p99 µs | p99.9 µs |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -235,7 +235,7 @@ These are the baseline at `5d17517`, and [the map results](#local-json-maps-and-
 
 #### Serial POST and the EOF watcher
 
-One client and a real loopback server in the same process, 30,000 checked POSTs per run ([test](../misc/nogc/botapi/flat_test.go))
+One client and a real loopback server in the same process, 30,000 checked POSTs per run, see the [test](../misc/nogc/botapi/flat_test.go)
 
 | Serial control | Trials | Median µs/op | B/op | Allocations/op |
 | --- | ---: | ---: | ---: | ---: |
@@ -244,12 +244,12 @@ One client and a real loopback server in the same process, 30,000 checked POSTs 
 | hybridgc before tuning | 3 | 59.888 | 6,764 | 78 |
 | hybridgc with handler proof disabled | 3 | 46.947 | 9,486 | 107 |
 
-- Hybrid won five of nine pairs with a median difference of -5.679 µs, but the overlap is too big to promise a serial speedup ([first trials](nogc-serial.csv))
+- Hybrid won five of nine pairs with a median difference of -5.679 µs, but the overlap is too big to promise a serial speedup, see the [first trials](nogc-serial.csv)
 - Most of the earlier slowdown came from the read handoff, so a bounded private POST now starts the normal background read at EOF
 
 #### Separate server and load generator
 
-Three pairs of one million POSTs per build, 16 connections, with a stock Go 1.27.5 process as the reference, and all six million responses matched ([`slices` rows](nogc-hybrid.csv))
+Three pairs of one million POSTs per build, 16 connections, with a stock Go 1.27.5 process as the reference, and all six million responses matched, see the [`slices` rows](nogc-hybrid.csv)
 
 | Per million slice POSTs | Go 1.27.5 | hybridgc | Change |
 | --- | ---: | ---: | ---: |
@@ -267,7 +267,7 @@ Throughput ranged from 72,039 to 82,225 for Go and 101,480 to 145,740 for hybrid
 
 #### Mixed traffic after tuning
 
-One pair of ten million mixed requests per server, Go first, all 20 million responses matched (`mixed-recheck` rows)
+One pair of ten million mixed requests per server, Go first, all 20 million responses matched, in the `mixed-recheck` rows
 
 | 10M mixed | Requests/s | p50 µs | p99 µs | p99.9 µs | NumGC | Final RSS KiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -279,7 +279,7 @@ The earlier +37.28% p99.9 regression did not come back, but one pair on a shared
 
 #### Fiber v3.8.0 and Disgo v0.20.0
 
-Older results from the [isolated module](../misc/nogc/botapi), with Disgo's Gateway decoder, a synced cache and a real Fiber listener, no live Discord connection ([three trials](nogc-botapi.csv) of 50,000 operations, 8 workers)
+Older results from the [isolated module](../misc/nogc/botapi), with Disgo's Gateway decoder, a synced cache and a real Fiber listener, no live Discord connection, [three trials](nogc-botapi.csv) of 50,000 operations with 8 workers
 
 | Workload | Build | ns/op | B/op | Allocations/op | Heap before to after, B | p50 µs | p99 µs | p99.9 µs |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -368,7 +368,7 @@ These tables, the chart and the counts are the earlier build at `439bc3b`, the f
 - RSS stayed between 13.71 and 14.06 MiB from 100k to 1M requests, and in the 10M run between 13.92 and 14.51 MiB
 - No curve showed steady growth, but finite runs cannot rule out leaks
 - All 32,600,000 responses matched a live Go 1.27.5 reference byte for byte, Date and header order included
-- With `-d=httpownership=0` the server allocated 2,727,438,448 bytes in 1,111 GC cycles, so typed request and JSON reuse explain most of the change ([raw results](nogc-hybrid.csv))
+- With `-d=httpownership=0` the server allocated 2,727,438,448 bytes in 1,111 GC cycles, so typed request and JSON reuse explain most of the change, see the [raw results](nogc-hybrid.csv)
 
 ### Regression checks
 
@@ -387,7 +387,7 @@ These tables, the chart and the counts are the earlier build at `439bc3b`, the f
 
 ### Reproduce hybridgc
 
-Start from the [normal bootstrap](nogc.md#build-and-try-it), set `STOCK_GO` to a stock Go 1.27.5 binary and run from the repository root (race checks need a C compiler)
+Start from the [normal bootstrap](nogc.md#build-and-try-it), set `STOCK_GO` to a stock Go 1.27.5 binary and run from the repository root, race checks need a C compiler
 
 ```sh
 set -eu
@@ -751,7 +751,7 @@ Linux/amd64, AMD EPYC 9V45, GOMAXPROCS=8, cgo off, against the [go1.27.5 tag](ht
 | Strict routefilter | 100,000 | 100,000 | 123,330 | 28.162 | 93.690 | 251.210 | 220 | 236 | 0 |
 | Request arena, extended | 1,000,000 | 1,000,000 | 165,966 | 80.961 | 309.221 | 734.991 | 6,120 | 2,025,904 | 0 |
 
-- Rows of 100,000 are medians of three fresh processes, and the extended row is one process ([CSV](nogc-load.csv))
+- Rows of 100,000 are medians of three fresh processes, and the extended row is one process, see the [CSV](nogc-load.csv)
 - The [driver](../misc/nogc/load/main.go) sends one request per connection at a time and times it from write to read
 - **HTTP** used 16 connections on GET / and GET /health, and every reply had to match a set of stock replies exactly, Date and header order included
 - **Routefilter** used four TCP clients and four workers with [MatchLimit on two patterns](../misc/nogc/routefilter/main.go)
@@ -828,7 +828,7 @@ Older results for http-echo with the [compiler proof](https://github.com/neevets
 
 ### Million-request comparison with string and log reuse
 
-[Updated build](https://github.com/neevets/go-nogc/commit/e0cd1cdf708a49a49c634758ce3d399bfc479931) against the [private request build](https://github.com/neevets/go-nogc/commit/87b14f4d3055dad8283354e9c73e15c444fda859), medians of four runs of one million requests on 16 connections, all 16 million replies matched ([CSV](nogc-load.csv) rows text1 to text4, [chart](nogc-rss.svg))
+[Updated build](https://github.com/neevets/go-nogc/commit/e0cd1cdf708a49a49c634758ce3d399bfc479931) against the [private request build](https://github.com/neevets/go-nogc/commit/87b14f4d3055dad8283354e9c73e15c444fda859), medians of four runs of one million requests on 16 connections, all 16 million replies matched, see rows text1 to text4 of the [CSV](nogc-load.csv) and the [chart](nogc-rss.svg)
 
 | Build | Requests/s | p50 µs | p99 µs | p99.9 µs | Start KiB | Halfway KiB | Final KiB | GC traces |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -897,7 +897,7 @@ json.NewEncoder(w).Encode(v)
 - The processheap self-build rebuilt 230 packages with identical compilers, and the JSON suites passed
 - All 22 HTTP ownership tests passed five times in processheap and with the race detector
 - The [POST tests](../src/net/http/requestjson_linux_amd64_test.go) cover kept strings and readers, handler changes, duplicate fields, partial errors, over-limit input and chunked fallback
-- Processheap passed 621 of 624 net/http tests ([breakdown](#go-regression-checks))
+- Processheap passed 621 of 624 net/http tests, see the [breakdown](#go-regression-checks)
 
 Set STOCK_GO to the stock Go 1.27.5 binary, use a separate checkout at d0dcfd6 for the previous server and repeat three times for medians
 
@@ -939,7 +939,7 @@ sh "$dir/audit.sh" --require-no-gc
 
 #### Release comparisons
 
-The [local service](../misc/nogc/api/main.go) routes eight IDs through a HandlerFunc wrapper with a fixed test token, and the [driver](../misc/nogc/load/main.go) compares every full response with stock replies ([45 trials](nogc-api.csv), 11,700,000 replies matched, Previous is `5f8690a` and Updated is `1fd7023`)
+The [local service](../misc/nogc/api/main.go) routes eight IDs through a HandlerFunc wrapper with a fixed test token, and the [driver](../misc/nogc/load/main.go) compares every full response with stock replies, and in [45 trials](nogc-api.csv) all 11,700,000 replies matched, where Previous is `5f8690a` and Updated is `1fd7023`
 
 | Workload | Build | req/s | p50 µs | p99 µs | p99.9 µs | Final RSS MiB | GC traces |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -1007,7 +1007,7 @@ sh src/cmd/compile/internal/test/testdata/nogc/httpownership.sh
 
 ### TCP storage reuse
 
-**One unproven request takes the whole connection out of reuse**, even if later requests are private ([connection tests](../src/net/http/connreuse_linux_amd64_test.go))
+**One unproven request takes the whole connection out of reuse**, even if later requests are private, see the [connection tests](../src/net/http/connreuse_linux_amd64_test.go)
 
 The [HTTP code](../src/net/http/connreuse_linux_amd64.go) follows these rules on Linux/amd64 in processheap
 
@@ -1024,7 +1024,7 @@ One million requests over 100,000 connections went from 81.41 to 9.48 MiB median
 
 ![HTTP/1.1 server RSS for 100,000 connections](nogc-tcp.svg)
 
-Medians of three trials per build ([CSV](nogc-tcp.csv), request reuse is [7ffd00ad](https://github.com/neevets/go-nogc/commit/7ffd00ad792d1ff9941f10a50431ebeaee12274b))
+Medians of three trials per build from the [CSV](nogc-tcp.csv), where request reuse is [7ffd00ad](https://github.com/neevets/go-nogc/commit/7ffd00ad792d1ff9941f10a50431ebeaee12274b)
 
 | Workload | Build | Requests/s | p50 µs | p99 µs | p99.9 µs | Halfway KiB | Final KiB | GC traces |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -1067,7 +1067,7 @@ Older results, from before TCP storage reuse
 
 ![One million GETs with 100,000 TCP connections](nogc-churn.svg)
 
-Medians of three runs ([raw samples](nogc-churn.csv), previous build [74703f61](https://github.com/neevets/go-nogc/commit/74703f61f55e6a6a0498b1c6a7cc63566d7230bf))
+Medians of three runs from the [raw samples](nogc-churn.csv), where the previous build is [74703f61](https://github.com/neevets/go-nogc/commit/74703f61f55e6a6a0498b1c6a7cc63566d7230bf)
 
 | Workload | Build | Requests/s | p50 µs | p99 µs | p99.9 µs | Halfway KiB | Final KiB | GC traces |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -1151,7 +1151,7 @@ done
 "$out/load" -reference "$out/stock" -server "$out/arena" -n=3000000 -reconnect=10 -alternate
 ```
 
-For the older builds, bootstrap each linked revision in its own tree with its own empty cache, leave more than 2 GiB of free RAM for the earlier arena, and run the four servers in this order (A stock, B earlier arena, C private requests, D private strings and logging)
+For the older builds, bootstrap each linked revision in its own tree with its own empty cache, leave more than 2 GiB of free RAM for the earlier arena, and run the four servers in this order, where A is stock, B the earlier arena, C private requests and D private strings and logging
 
 | Trial | First | Second | Third | Fourth |
 | --- | --- | --- | --- | --- |
