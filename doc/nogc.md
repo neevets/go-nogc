@@ -1,7 +1,7 @@
 # go-nogc compiler experiments
 
 For a service with mixed object lifetimes, start with
-[`GOEXPERIMENT=hybridgc`](nogc-audit.md#hybrid-gc-on-linuxamd64) on Linux/amd64.
+[`GOEXPERIMENT=hybridgc`](nogc-audit.md#hybrid-gc-targets) on a supported target.
 It turns on compiler-proven reuse and keeps the ordinary Go collector,
 stack maps and write barriers for the general heap. The three target profiles
 are mutually exclusive. Leave the experiment unset during bootstrap.

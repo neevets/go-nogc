@@ -4,6 +4,90 @@ The three profiles have different runtime contracts. This report covers
 [hybridgc](#hybrid-gc-on-linuxamd64), the [standalone target](#standalone-packet-audit-on-linuxamd64)
 and the [earlier third-party and processheap measurements](#third-party-load-audit).
 
+## Design Philosophy & Trade-offs
+
+`GOEXPERIMENT=hybridgc` is opt-in. Developers write ordinary Go without
+lifetime annotations or manual releases. The compiler uses escape analysis
+and additional checks on aliases, control flow and calls. It does not solve
+the halting problem or infer arbitrary lifetimes. If a value might outlive
+its owner, normal Go allocation rules apply. Heap objects retain the usual
+collector, stack maps and write barriers.
+
+A local byte slice can qualify for reuse in a command-line tool or a server.
+The decision does not depend on a router or third-party import path. Small
+maps that already fit on the stack keep Go's usual optimization. For some
+heap-bound `map[string]T` values the compiler can also prove that the only
+external use is synchronous standard-library JSON encoding. Unknown calls,
+captured maps and unsupported element types skip this cache.
+
+The cost moves into compiler analysis, runtime caches and maintenance of
+standard-library contracts. A cache can retain capacity. A proof can miss
+a safe reuse opportunity. Neither speedups nor smaller binaries are guaranteed.
+
+## Hybrid GC targets
+
+| Target | api and botapi | Byte regions | HTTP/1 and TCP slot reuse |
+| --- | --- | --- | --- |
+| linux/amd64 | Built and tested locally | Static pool and OS fallback | Eligible |
+| linux/arm64 | Cross-linked | Static pool and GC fallback | Off |
+| darwin/amd64 | Cross-linked | Static pool and GC fallback | Off |
+| darwin/arm64 | Cross-linked | Static pool and GC fallback | Off |
+| windows/amd64 | Cross-linked | Static pool and GC fallback | Off |
+
+All five targets support typed per-P map reuse. Native socket code stays
+on Linux/amd64. The macOS and Windows benchmark builds expose the worker
+only. The paired controller reads Linux process statistics. Cross-linking
+does not establish native runtime correctness or performance.
+
+## Compile-time & Binary Overhead
+
+Median of five Linux/amd64 builds per cell. Each warm build immediately
+followed its cold build with the same cache and a fresh output path.
+Positive changes mean more time or more bytes.
+
+| Workload | Metric | Go 1.27.5 | hybridgc | Change |
+| --- | --- | ---: | ---: | ---: |
+| api | Cold ms | 7,025.34 | 6,891.41 | -133.93 (-1.91%) |
+| api | Warm ms | 286.49 | 278.89 | -7.60 (-2.65%) |
+| api | Binary bytes | 9,848,046 | 9,933,601 | +85,555 (+0.87%) |
+| botapi | Cold ms | 10,413.79 | 12,207.64 | +1,793.85 (+17.23%) |
+| botapi | Warm ms | 446.67 | 574.12 | +127.45 (+28.53%) |
+| botapi | Binary bytes | 15,998,978 | 16,110,306 | +111,328 (+0.70%) |
+
+[All 40 builds](nogc-buildcost.csv) · [Measurement script](../misc/nogc/buildcost.py) · [Cross-build checks](../misc/nogc/cross-hybrid.sh)
+
+The API median fell slightly in both cases. The larger dependency graph
+showed a regression of 1.79 s cold and 127 ms warm. Both binaries grew
+by less than 1%. These results do not support a blanket claim of negligible
+build cost.
+
+These are end-to-end wall times. Cold builds include dependencies and
+linking. Warm builds may skip compilation entirely. Neither isolates the
+time spent in escape analysis. Five trials on a shared host cannot establish
+a universal millisecond overhead.
+
+### Reproduction
+
+Run from the fork root with a built toolchain and a separate official
+Go 1.27.5 installation. The script prefetches modules before timing,
+disables the module proxy during measurement, alternates toolchain
+order by trial and creates a new GOCACHE per workload, toolchain and trial.
+The OS page cache is left intact. Both builds use GOMAXPROCS=8,
+GOAMD64=v1, CGO_ENABLED=0, `-trimpath -buildvcs=false` and default debug
+information. The shared host reported an AMD EPYC 9V45 processor.
+
+```sh
+STOCK_GO=/opt/go1.27.5/bin/go python3 misc/nogc/buildcost.py > builds.csv
+sh misc/nogc/cross-hybrid.sh
+```
+
+The cross-build script checks the map and byte-region helper symbols
+in separate fixtures and rejects Linux/amd64 accept and OS-region helpers
+in the portable API executables. Linux/amd64 validation covered
+`hybridgc.sh`, `httpownership.sh`, race-instrumented tests and the independent
+`audit.sh --require-no-gc` check for the standalone profile. Instrumented
+builds disable raw borrowing, so race tests cover a different allocation path.
+
 ## Hybrid GC on Linux/amd64
 
 `GOEXPERIMENT=hybridgc` keeps Go's scheduler, collector, stack maps and

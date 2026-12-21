@@ -7,7 +7,7 @@ Choose a memory policy when building the application. An unset
 
 ## Choose a profile
 
-| Linux/amd64 target | Collector | What happens when ownership is unclear | Use case |
+| Profile | Collector | What happens when ownership is unclear | Use case |
 | --- | --- | --- | --- |
 | [hybridgc](doc/nogc-audit.md#hybrid-gc-on-linuxamd64) | Active | Ordinary Go heap and object lifetimes | Evaluate long-running services with a mix of private and shared state |
 | [processheap](doc/processheap.md) | Disabled | Heap allocations survive until process exit | Short-lived jobs with a measured memory budget |
@@ -18,6 +18,68 @@ All three profiles are experimental and mutually exclusive. Start with
 request distributions and memory limits before deployment. An active GC
 can reclaim unreachable heap objects. It cannot bound a growing cache
 or correct an unsound ownership decision.
+
+## Design Philosophy & Trade-offs
+
+`GOEXPERIMENT=hybridgc` is opt-in. Developers write ordinary Go without
+lifetime annotations or manual releases. The compiler uses escape analysis
+and additional checks on aliases, control flow and calls. It does not solve
+the halting problem or infer arbitrary lifetimes. If a value might outlive
+its owner, normal Go allocation rules apply. Heap objects retain the usual
+collector, stack maps and write barriers.
+
+A local byte slice can qualify for reuse in a command-line tool or a server.
+The decision does not depend on a router or third-party import path. Small
+maps that already fit on the stack keep Go's usual optimization. For some
+heap-bound `map[string]T` values the compiler can also prove that the only
+external use is synchronous standard-library JSON encoding. Unknown calls,
+captured maps and unsupported element types skip this cache.
+
+The cost moves into compiler analysis, runtime caches and maintenance of
+standard-library contracts. A cache can retain capacity. A proof can miss
+a safe reuse opportunity. Neither speedups nor smaller binaries are guaranteed.
+
+## Hybrid GC targets
+
+| Target | api and botapi | Byte regions | HTTP/1 and TCP slot reuse |
+| --- | --- | --- | --- |
+| linux/amd64 | Built and tested locally | Static pool and OS fallback | Eligible |
+| linux/arm64 | Cross-linked | Static pool and GC fallback | Off |
+| darwin/amd64 | Cross-linked | Static pool and GC fallback | Off |
+| darwin/arm64 | Cross-linked | Static pool and GC fallback | Off |
+| windows/amd64 | Cross-linked | Static pool and GC fallback | Off |
+
+All five targets support typed per-P map reuse. Native socket code stays
+on Linux/amd64. The macOS and Windows benchmark builds expose the worker
+only. The paired controller reads Linux process statistics. Cross-linking
+does not establish native runtime correctness or performance.
+
+## Compile-time & Binary Overhead
+
+Median of five Linux/amd64 builds per cell. Each warm build immediately
+followed its cold build with the same cache and a fresh output path.
+Positive changes mean more time or more bytes.
+
+| Workload | Metric | Go 1.27.5 | hybridgc | Change |
+| --- | --- | ---: | ---: | ---: |
+| api | Cold ms | 7,025.34 | 6,891.41 | -133.93 (-1.91%) |
+| api | Warm ms | 286.49 | 278.89 | -7.60 (-2.65%) |
+| api | Binary bytes | 9,848,046 | 9,933,601 | +85,555 (+0.87%) |
+| botapi | Cold ms | 10,413.79 | 12,207.64 | +1,793.85 (+17.23%) |
+| botapi | Warm ms | 446.67 | 574.12 | +127.45 (+28.53%) |
+| botapi | Binary bytes | 15,998,978 | 16,110,306 | +111,328 (+0.70%) |
+
+[All 40 builds](doc/nogc-buildcost.csv) · [Measurement script](misc/nogc/buildcost.py) · [Cross-build checks](misc/nogc/cross-hybrid.sh)
+
+The API median fell slightly in both cases. The larger dependency graph
+showed a regression of 1.79 s cold and 127 ms warm. Both binaries grew
+by less than 1%. These results do not support a blanket claim of negligible
+build cost.
+
+These are end-to-end wall times. Cold builds include dependencies and
+linking. Warm builds may skip compilation entirely. Neither isolates the
+time spent in escape analysis. Five trials on a shared host cannot establish
+a universal millisecond overhead.
 
 ## Build from source
 
@@ -43,7 +105,7 @@ Use `-gcflags='-d=httpownership=2'` to see which handlers the compiler
 accepts. [Build instructions and compiler flags](doc/nogc.md) cover the
 individual optimizations.
 
-## hybridgc — JSON slices and third-party integrations
+## hybridgc — JSON slices and application workloads
 
 Hybrid can reuse JSON scratch space for private HTTP/1 records containing
 `[]string`, `[]int`, `[]bool` and slices of simple records. Backing arrays
