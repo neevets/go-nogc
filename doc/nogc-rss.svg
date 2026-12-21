@@ -1,105 +1,107 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="534" viewBox="0 0 1120 534" role="img" aria-labelledby="title description">
+<!-- Embedded font subsets: Fugaz One (Copyright 2011 LatinoType Limitada) and Inter (Copyright 2016 The Inter Project Authors), both under the SIL Open Font License 1.1, https://openfontlicense.org -->
 <title id="title">Server RSS over one million HTTP/1.1 requests</title>
 <desc id="description">Private requests reached 159.52 MiB. The updated server reached 7.28 MiB. Stock Go ended at 13.76 MiB. Two plots show the same request counts at different vertical scales.</desc>
+<style>@font-face{font-family:'Fugaz One';font-weight:400;src:url(data:font/woff2;base64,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) format('woff2')}@font-face{font-family:'Inter';font-weight:400;src:url(data:font/woff2;base64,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) format('woff2')}@font-face{font-family:'Inter';font-weight:600;src:url(data:font/woff2;base64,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) format('woff2')}.f{font-family:'Fugaz One',sans-serif}.i{font-family:Inter,'DejaVu Sans',sans-serif}</style>
 <rect width="1120" height="534" rx="14" fill="#ffffff"/>
-<g font-family="DejaVu Sans, sans-serif">
-<text x="32" y="43" text-anchor="start" fill="#142943" font-size="27" font-weight="700">Server RSS over one million HTTP/1.1 requests</text>
-<text x="32" y="73" text-anchor="start" fill="#435670" font-size="16" font-weight="400">hashicorp/http-echo   /   Linux amd64   /   16 persistent connections   /   one process per run</text>
+<g>
+<text class="f" x="32" y="43" text-anchor="start" fill="#142943" font-size="27" font-weight="400">Server RSS over one million HTTP/1.1 requests</text>
+<text class="i" x="32" y="73" text-anchor="start" fill="#435670" font-size="16" font-weight="400">hashicorp/http-echo  ·  Linux amd64  ·  16 persistent connections  ·  one process per run</text>
 <path d="M32 96 L1088 96" stroke="#d9e2ea" stroke-width="1"/>
-<path d="M34 122 L64 122" stroke="#a34025" stroke-width="4"/>
-<text x="75" y="127" text-anchor="start" fill="#a34025" font-size="15" font-weight="700">Private requests</text>
-<path d="M270 122 L300 122" stroke="#075fc1" stroke-width="4"/>
-<text x="311" y="127" text-anchor="start" fill="#075fc1" font-size="15" font-weight="700">String and log reuse</text>
-<path d="M595 122 L625 122" stroke="#00775c" stroke-width="4"/>
-<text x="636" y="127" text-anchor="start" fill="#00775c" font-size="15" font-weight="700">Stock Go 1.27.5</text>
-<text x="82" y="170" text-anchor="start" fill="#142943" font-size="17" font-weight="700">Before and after · MiB</text>
+<path d="M34 122 L64 122" stroke="#e24d8b" stroke-width="4"/>
+<text class="i" x="75" y="127" text-anchor="start" fill="#142943" font-size="15" font-weight="600">Private requests</text>
+<path d="M270 122 L300 122" stroke="#008a17" stroke-width="4"/>
+<text class="i" x="311" y="127" text-anchor="start" fill="#142943" font-size="15" font-weight="600">String and log reuse</text>
+<path d="M595 122 L625 122" stroke="#257de0" stroke-width="4"/>
+<text class="i" x="636" y="127" text-anchor="start" fill="#142943" font-size="15" font-weight="600">Stock Go 1.27.5</text>
+<text class="f" x="82" y="170" text-anchor="start" fill="#142943" font-size="17" font-weight="400">Before and after · MiB</text>
 <path d="M82 404.0 L464 404.0" stroke="#d9e2ea" stroke-width="1"/>
-<text x="71" y="409.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">0</text>
+<text class="i" x="71" y="409.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">0</text>
 <path d="M82 352.0 L464 352.0" stroke="#d9e2ea" stroke-width="1"/>
-<text x="71" y="357.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">45</text>
+<text class="i" x="71" y="357.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">45</text>
 <path d="M82 300.0 L464 300.0" stroke="#d9e2ea" stroke-width="1"/>
-<text x="71" y="305.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">90</text>
+<text class="i" x="71" y="305.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">90</text>
 <path d="M82 248.0 L464 248.0" stroke="#d9e2ea" stroke-width="1"/>
-<text x="71" y="253.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">135</text>
+<text class="i" x="71" y="253.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">135</text>
 <path d="M82 196.0 L464 196.0" stroke="#d9e2ea" stroke-width="1"/>
-<text x="71" y="201.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">180</text>
-<text x="82.0" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">0%</text>
-<text x="158.4" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">20%</text>
-<text x="234.8" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">40%</text>
-<text x="311.2" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">60%</text>
-<text x="387.6" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">80%</text>
-<text x="464.0" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">100%</text>
-<polyline points="82.0,397.0 120.2,378.1 158.4,360.4 196.6,342.8 234.8,325.2 273.0,307.6 311.2,290.0 349.4,272.4 387.6,254.9 425.8,237.3 464.0,219.7" fill="none" stroke="#a34025" stroke-linejoin="round" stroke-width="3.5"/>
-<circle cx="82.0" cy="397.0" r="3.6" fill="#a34025"><title>0 requests, 6.05 MiB</title></circle>
-<circle cx="120.2" cy="378.1" r="3.6" fill="#a34025"><title>100,000 requests, 22.45 MiB</title></circle>
-<circle cx="158.4" cy="360.4" r="3.6" fill="#a34025"><title>200,000 requests, 37.70 MiB</title></circle>
-<circle cx="196.6" cy="342.8" r="3.6" fill="#a34025"><title>300,000 requests, 52.97 MiB</title></circle>
-<circle cx="234.8" cy="325.2" r="3.6" fill="#a34025"><title>400,000 requests, 68.21 MiB</title></circle>
-<circle cx="273.0" cy="307.6" r="3.6" fill="#a34025"><title>500,000 requests, 83.41 MiB</title></circle>
-<circle cx="311.2" cy="290.0" r="3.6" fill="#a34025"><title>600,000 requests, 98.64 MiB</title></circle>
-<circle cx="349.4" cy="272.4" r="3.6" fill="#a34025"><title>700,000 requests, 113.85 MiB</title></circle>
-<circle cx="387.6" cy="254.9" r="3.6" fill="#a34025"><title>800,000 requests, 129.04 MiB</title></circle>
-<circle cx="425.8" cy="237.3" r="3.6" fill="#a34025"><title>900,000 requests, 144.28 MiB</title></circle>
-<circle cx="464.0" cy="219.7" r="3.6" fill="#a34025"><title>1,000,000 requests, 159.52 MiB</title></circle>
-<text x="474" y="225" text-anchor="start" fill="#a34025" font-size="14" font-weight="700">159.52</text>
-<polyline points="82.0,396.8 120.2,395.7 158.4,395.6 196.6,395.6 234.8,395.6 273.0,395.6 311.2,395.6 349.4,395.6 387.6,395.6 425.8,395.6 464.0,395.6" fill="none" stroke="#075fc1" stroke-linejoin="round" stroke-width="3.5"/>
-<circle cx="82.0" cy="396.8" r="3.6" fill="#075fc1"><title>0 requests, 6.24 MiB</title></circle>
-<circle cx="120.2" cy="395.7" r="3.6" fill="#075fc1"><title>100,000 requests, 7.19 MiB</title></circle>
-<circle cx="158.4" cy="395.6" r="3.6" fill="#075fc1"><title>200,000 requests, 7.23 MiB</title></circle>
-<circle cx="196.6" cy="395.6" r="3.6" fill="#075fc1"><title>300,000 requests, 7.25 MiB</title></circle>
-<circle cx="234.8" cy="395.6" r="3.6" fill="#075fc1"><title>400,000 requests, 7.25 MiB</title></circle>
-<circle cx="273.0" cy="395.6" r="3.6" fill="#075fc1"><title>500,000 requests, 7.26 MiB</title></circle>
-<circle cx="311.2" cy="395.6" r="3.6" fill="#075fc1"><title>600,000 requests, 7.26 MiB</title></circle>
-<circle cx="349.4" cy="395.6" r="3.6" fill="#075fc1"><title>700,000 requests, 7.26 MiB</title></circle>
-<circle cx="387.6" cy="395.6" r="3.6" fill="#075fc1"><title>800,000 requests, 7.26 MiB</title></circle>
-<circle cx="425.8" cy="395.6" r="3.6" fill="#075fc1"><title>900,000 requests, 7.27 MiB</title></circle>
-<circle cx="464.0" cy="395.6" r="3.6" fill="#075fc1"><title>1,000,000 requests, 7.28 MiB</title></circle>
-<text x="474" y="401" text-anchor="start" fill="#075fc1" font-size="14" font-weight="700">7.28</text>
-<text x="625" y="170" text-anchor="start" fill="#142943" font-size="17" font-weight="700">Closer view · MiB</text>
+<text class="i" x="71" y="201.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">180</text>
+<text class="i" x="82.0" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">0%</text>
+<text class="i" x="158.4" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">20%</text>
+<text class="i" x="234.8" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">40%</text>
+<text class="i" x="311.2" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">60%</text>
+<text class="i" x="387.6" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">80%</text>
+<text class="i" x="464.0" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">100%</text>
+<polyline points="82.0,397.0 120.2,378.1 158.4,360.4 196.6,342.8 234.8,325.2 273.0,307.6 311.2,290.0 349.4,272.4 387.6,254.9 425.8,237.3 464.0,219.7" fill="none" stroke="#e24d8b" stroke-linejoin="round" stroke-width="3.5"/>
+<circle cx="82.0" cy="397.0" r="3.6" fill="#e24d8b"><title>0 requests, 6.05 MiB</title></circle>
+<circle cx="120.2" cy="378.1" r="3.6" fill="#e24d8b"><title>100,000 requests, 22.45 MiB</title></circle>
+<circle cx="158.4" cy="360.4" r="3.6" fill="#e24d8b"><title>200,000 requests, 37.70 MiB</title></circle>
+<circle cx="196.6" cy="342.8" r="3.6" fill="#e24d8b"><title>300,000 requests, 52.97 MiB</title></circle>
+<circle cx="234.8" cy="325.2" r="3.6" fill="#e24d8b"><title>400,000 requests, 68.21 MiB</title></circle>
+<circle cx="273.0" cy="307.6" r="3.6" fill="#e24d8b"><title>500,000 requests, 83.41 MiB</title></circle>
+<circle cx="311.2" cy="290.0" r="3.6" fill="#e24d8b"><title>600,000 requests, 98.64 MiB</title></circle>
+<circle cx="349.4" cy="272.4" r="3.6" fill="#e24d8b"><title>700,000 requests, 113.85 MiB</title></circle>
+<circle cx="387.6" cy="254.9" r="3.6" fill="#e24d8b"><title>800,000 requests, 129.04 MiB</title></circle>
+<circle cx="425.8" cy="237.3" r="3.6" fill="#e24d8b"><title>900,000 requests, 144.28 MiB</title></circle>
+<circle cx="464.0" cy="219.7" r="3.6" fill="#e24d8b"><title>1,000,000 requests, 159.52 MiB</title></circle>
+<text class="f" x="474" y="225" text-anchor="start" fill="#142943" font-size="14" font-weight="400" font-feature-settings="'tnum'">159.52</text>
+<polyline points="82.0,396.8 120.2,395.7 158.4,395.6 196.6,395.6 234.8,395.6 273.0,395.6 311.2,395.6 349.4,395.6 387.6,395.6 425.8,395.6 464.0,395.6" fill="none" stroke="#008a17" stroke-linejoin="round" stroke-width="3.5"/>
+<circle cx="82.0" cy="396.8" r="3.6" fill="#008a17"><title>0 requests, 6.24 MiB</title></circle>
+<circle cx="120.2" cy="395.7" r="3.6" fill="#008a17"><title>100,000 requests, 7.19 MiB</title></circle>
+<circle cx="158.4" cy="395.6" r="3.6" fill="#008a17"><title>200,000 requests, 7.23 MiB</title></circle>
+<circle cx="196.6" cy="395.6" r="3.6" fill="#008a17"><title>300,000 requests, 7.25 MiB</title></circle>
+<circle cx="234.8" cy="395.6" r="3.6" fill="#008a17"><title>400,000 requests, 7.25 MiB</title></circle>
+<circle cx="273.0" cy="395.6" r="3.6" fill="#008a17"><title>500,000 requests, 7.26 MiB</title></circle>
+<circle cx="311.2" cy="395.6" r="3.6" fill="#008a17"><title>600,000 requests, 7.26 MiB</title></circle>
+<circle cx="349.4" cy="395.6" r="3.6" fill="#008a17"><title>700,000 requests, 7.26 MiB</title></circle>
+<circle cx="387.6" cy="395.6" r="3.6" fill="#008a17"><title>800,000 requests, 7.26 MiB</title></circle>
+<circle cx="425.8" cy="395.6" r="3.6" fill="#008a17"><title>900,000 requests, 7.27 MiB</title></circle>
+<circle cx="464.0" cy="395.6" r="3.6" fill="#008a17"><title>1,000,000 requests, 7.28 MiB</title></circle>
+<text class="f" x="474" y="401" text-anchor="start" fill="#142943" font-size="14" font-weight="400" font-feature-settings="'tnum'">7.28</text>
+<text class="f" x="625" y="170" text-anchor="start" fill="#142943" font-size="17" font-weight="400">Closer view · MiB</text>
 <path d="M625 404.0 L1007 404.0" stroke="#d9e2ea" stroke-width="1"/>
-<text x="614" y="409.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">0</text>
+<text class="i" x="614" y="409.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">0</text>
 <path d="M625 352.0 L1007 352.0" stroke="#d9e2ea" stroke-width="1"/>
-<text x="614" y="357.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">4</text>
+<text class="i" x="614" y="357.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">4</text>
 <path d="M625 300.0 L1007 300.0" stroke="#d9e2ea" stroke-width="1"/>
-<text x="614" y="305.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">8</text>
+<text class="i" x="614" y="305.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">8</text>
 <path d="M625 248.0 L1007 248.0" stroke="#d9e2ea" stroke-width="1"/>
-<text x="614" y="253.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">12</text>
+<text class="i" x="614" y="253.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">12</text>
 <path d="M625 196.0 L1007 196.0" stroke="#d9e2ea" stroke-width="1"/>
-<text x="614" y="201.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400">16</text>
-<text x="625.0" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">0%</text>
-<text x="701.4" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">20%</text>
-<text x="777.8" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">40%</text>
-<text x="854.2" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">60%</text>
-<text x="930.6" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">80%</text>
-<text x="1007.0" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400">100%</text>
-<polyline points="625.0,320.6 663.2,230.4 701.4,234.3 739.6,227.4 777.8,234.6 816.0,220.9 854.2,231.3 892.4,228.0 930.6,233.9 968.8,225.8 1007.0,225.1" fill="none" stroke="#00775c" stroke-linejoin="round" stroke-width="3.5"/>
-<circle cx="625.0" cy="320.6" r="3.6" fill="#00775c"><title>0 requests, 6.42 MiB</title></circle>
-<circle cx="663.2" cy="230.4" r="3.6" fill="#00775c"><title>100,000 requests, 13.35 MiB</title></circle>
-<circle cx="701.4" cy="234.3" r="3.6" fill="#00775c"><title>200,000 requests, 13.05 MiB</title></circle>
-<circle cx="739.6" cy="227.4" r="3.6" fill="#00775c"><title>300,000 requests, 13.58 MiB</title></circle>
-<circle cx="777.8" cy="234.6" r="3.6" fill="#00775c"><title>400,000 requests, 13.03 MiB</title></circle>
-<circle cx="816.0" cy="220.9" r="3.6" fill="#00775c"><title>500,000 requests, 14.08 MiB</title></circle>
-<circle cx="854.2" cy="231.3" r="3.6" fill="#00775c"><title>600,000 requests, 13.29 MiB</title></circle>
-<circle cx="892.4" cy="228.0" r="3.6" fill="#00775c"><title>700,000 requests, 13.54 MiB</title></circle>
-<circle cx="930.6" cy="233.9" r="3.6" fill="#00775c"><title>800,000 requests, 13.08 MiB</title></circle>
-<circle cx="968.8" cy="225.8" r="3.6" fill="#00775c"><title>900,000 requests, 13.71 MiB</title></circle>
-<circle cx="1007.0" cy="225.1" r="3.6" fill="#00775c"><title>1,000,000 requests, 13.76 MiB</title></circle>
-<text x="1017" y="230" text-anchor="start" fill="#00775c" font-size="14" font-weight="700">13.76</text>
-<polyline points="625.0,322.9 663.2,310.5 701.4,310.0 739.6,309.8 777.8,309.8 816.0,309.6 854.2,309.6 892.4,309.6 930.6,309.6 968.8,309.4 1007.0,309.3" fill="none" stroke="#075fc1" stroke-linejoin="round" stroke-width="3.5"/>
-<circle cx="625.0" cy="322.9" r="3.6" fill="#075fc1"><title>0 requests, 6.24 MiB</title></circle>
-<circle cx="663.2" cy="310.5" r="3.6" fill="#075fc1"><title>100,000 requests, 7.19 MiB</title></circle>
-<circle cx="701.4" cy="310.0" r="3.6" fill="#075fc1"><title>200,000 requests, 7.23 MiB</title></circle>
-<circle cx="739.6" cy="309.8" r="3.6" fill="#075fc1"><title>300,000 requests, 7.25 MiB</title></circle>
-<circle cx="777.8" cy="309.8" r="3.6" fill="#075fc1"><title>400,000 requests, 7.25 MiB</title></circle>
-<circle cx="816.0" cy="309.6" r="3.6" fill="#075fc1"><title>500,000 requests, 7.26 MiB</title></circle>
-<circle cx="854.2" cy="309.6" r="3.6" fill="#075fc1"><title>600,000 requests, 7.26 MiB</title></circle>
-<circle cx="892.4" cy="309.6" r="3.6" fill="#075fc1"><title>700,000 requests, 7.26 MiB</title></circle>
-<circle cx="930.6" cy="309.6" r="3.6" fill="#075fc1"><title>800,000 requests, 7.26 MiB</title></circle>
-<circle cx="968.8" cy="309.4" r="3.6" fill="#075fc1"><title>900,000 requests, 7.27 MiB</title></circle>
-<circle cx="1007.0" cy="309.3" r="3.6" fill="#075fc1"><title>1,000,000 requests, 7.28 MiB</title></circle>
-<text x="1017" y="314" text-anchor="start" fill="#075fc1" font-size="14" font-weight="700">7.28</text>
+<text class="i" x="614" y="201.0" text-anchor="end" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">16</text>
+<text class="i" x="625.0" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">0%</text>
+<text class="i" x="701.4" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">20%</text>
+<text class="i" x="777.8" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">40%</text>
+<text class="i" x="854.2" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">60%</text>
+<text class="i" x="930.6" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">80%</text>
+<text class="i" x="1007.0" y="431" text-anchor="middle" fill="#435670" font-size="14" font-weight="400" font-feature-settings="'tnum'">100%</text>
+<polyline points="625.0,320.6 663.2,230.4 701.4,234.3 739.6,227.4 777.8,234.6 816.0,220.9 854.2,231.3 892.4,228.0 930.6,233.9 968.8,225.8 1007.0,225.1" fill="none" stroke="#257de0" stroke-linejoin="round" stroke-width="3.5"/>
+<circle cx="625.0" cy="320.6" r="3.6" fill="#257de0"><title>0 requests, 6.42 MiB</title></circle>
+<circle cx="663.2" cy="230.4" r="3.6" fill="#257de0"><title>100,000 requests, 13.35 MiB</title></circle>
+<circle cx="701.4" cy="234.3" r="3.6" fill="#257de0"><title>200,000 requests, 13.05 MiB</title></circle>
+<circle cx="739.6" cy="227.4" r="3.6" fill="#257de0"><title>300,000 requests, 13.58 MiB</title></circle>
+<circle cx="777.8" cy="234.6" r="3.6" fill="#257de0"><title>400,000 requests, 13.03 MiB</title></circle>
+<circle cx="816.0" cy="220.9" r="3.6" fill="#257de0"><title>500,000 requests, 14.08 MiB</title></circle>
+<circle cx="854.2" cy="231.3" r="3.6" fill="#257de0"><title>600,000 requests, 13.29 MiB</title></circle>
+<circle cx="892.4" cy="228.0" r="3.6" fill="#257de0"><title>700,000 requests, 13.54 MiB</title></circle>
+<circle cx="930.6" cy="233.9" r="3.6" fill="#257de0"><title>800,000 requests, 13.08 MiB</title></circle>
+<circle cx="968.8" cy="225.8" r="3.6" fill="#257de0"><title>900,000 requests, 13.71 MiB</title></circle>
+<circle cx="1007.0" cy="225.1" r="3.6" fill="#257de0"><title>1,000,000 requests, 13.76 MiB</title></circle>
+<text class="f" x="1017" y="230" text-anchor="start" fill="#142943" font-size="14" font-weight="400" font-feature-settings="'tnum'">13.76</text>
+<polyline points="625.0,322.9 663.2,310.5 701.4,310.0 739.6,309.8 777.8,309.8 816.0,309.6 854.2,309.6 892.4,309.6 930.6,309.6 968.8,309.4 1007.0,309.3" fill="none" stroke="#008a17" stroke-linejoin="round" stroke-width="3.5"/>
+<circle cx="625.0" cy="322.9" r="3.6" fill="#008a17"><title>0 requests, 6.24 MiB</title></circle>
+<circle cx="663.2" cy="310.5" r="3.6" fill="#008a17"><title>100,000 requests, 7.19 MiB</title></circle>
+<circle cx="701.4" cy="310.0" r="3.6" fill="#008a17"><title>200,000 requests, 7.23 MiB</title></circle>
+<circle cx="739.6" cy="309.8" r="3.6" fill="#008a17"><title>300,000 requests, 7.25 MiB</title></circle>
+<circle cx="777.8" cy="309.8" r="3.6" fill="#008a17"><title>400,000 requests, 7.25 MiB</title></circle>
+<circle cx="816.0" cy="309.6" r="3.6" fill="#008a17"><title>500,000 requests, 7.26 MiB</title></circle>
+<circle cx="854.2" cy="309.6" r="3.6" fill="#008a17"><title>600,000 requests, 7.26 MiB</title></circle>
+<circle cx="892.4" cy="309.6" r="3.6" fill="#008a17"><title>700,000 requests, 7.26 MiB</title></circle>
+<circle cx="930.6" cy="309.6" r="3.6" fill="#008a17"><title>800,000 requests, 7.26 MiB</title></circle>
+<circle cx="968.8" cy="309.4" r="3.6" fill="#008a17"><title>900,000 requests, 7.27 MiB</title></circle>
+<circle cx="1007.0" cy="309.3" r="3.6" fill="#008a17"><title>1,000,000 requests, 7.28 MiB</title></circle>
+<text class="f" x="1017" y="314" text-anchor="start" fill="#142943" font-size="14" font-weight="400" font-feature-settings="'tnum'">7.28</text>
 <path d="M32 456 L1088 456" stroke="#d9e2ea" stroke-width="1"/>
-<text x="32" y="488" text-anchor="start" fill="#142943" font-size="17" font-weight="700">With string and log reuse, RSS changed by +24 KiB in the second half of this run.</text>
-<text x="32" y="515" text-anchor="start" fill="#435670" font-size="14" font-weight="400">First run per build. Each point samples server RSS at a batch boundary. The horizontal axis shows completed requests.</text>
+<text class="i" x="32" y="488" text-anchor="start" fill="#142943" font-size="17" font-weight="600">With string and log reuse, RSS changed by +24 KiB in the second half of this run.</text>
+<text class="i" x="32" y="515" text-anchor="start" fill="#435670" font-size="14" font-weight="400">First run per build. Each point samples server RSS at a batch boundary. The horizontal axis shows completed requests.</text>
 </g>
 </svg>
