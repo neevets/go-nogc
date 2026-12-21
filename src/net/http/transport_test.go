@@ -3755,8 +3755,7 @@ func testProxyForRequest(t *testing.T, tt proxyFromEnvTest, proxyForRequest func
 }
 
 func TestProxyFromEnvironment(t *testing.T) {
-	ResetProxyEnv()
-	defer ResetProxyEnv()
+	ResetProxyEnv(t)
 	for _, tt := range proxyFromEnvTests {
 		testProxyForRequest(t, tt, func(req *Request) (*url.URL, error) {
 			os.Setenv("HTTP_PROXY", tt.env)
@@ -3770,8 +3769,7 @@ func TestProxyFromEnvironment(t *testing.T) {
 }
 
 func TestProxyFromEnvironmentLowerCase(t *testing.T) {
-	ResetProxyEnv()
-	defer ResetProxyEnv()
+	ResetProxyEnv(t)
 	for _, tt := range proxyFromEnvTests {
 		testProxyForRequest(t, tt, func(req *Request) (*url.URL, error) {
 			os.Setenv("http_proxy", tt.env)

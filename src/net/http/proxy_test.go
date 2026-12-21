@@ -6,7 +6,6 @@ package http
 
 import (
 	"net/url"
-	"os"
 	"testing"
 )
 
@@ -39,9 +38,13 @@ func TestCacheKeys(t *testing.T) {
 	}
 }
 
-func ResetProxyEnv() {
-	for _, v := range []string{"HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "REQUEST_METHOD"} {
-		os.Unsetenv(v)
+func ResetProxyEnv(t *testing.T) {
+	t.Helper()
+	// Reset the cached proxy function after Setenv restores the original
+	// environment. Uppercase settings take precedence over lowercase ones.
+	t.Cleanup(ResetCachedEnvironment)
+	for _, v := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "REQUEST_METHOD"} {
+		t.Setenv(v, "")
 	}
 	ResetCachedEnvironment()
 }

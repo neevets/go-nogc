@@ -1,9 +1,10 @@
-// errorcheck -0 -l -d=nogcreport
+// errorcheck -goexperiment nohybridgc,noprocessheap -0 -l -d=nogcreport
 
 // Copyright 2026 The Go Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
+// Check the baseline diagnostics before automatic stack and region selection.
 package nogc
 
 var global []byte

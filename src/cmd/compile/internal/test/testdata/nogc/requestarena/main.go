@@ -134,6 +134,13 @@ func main() {
 		})
 	}
 	group.Wait()
+	// Reading the last response can finish before the server ends its
+	// arena and prints the 10,000-request counters. Wait for all serving
+	// goroutines before the abort probes take any more loans.
+	s.Close()
+	s = httptest.NewServer(http.HandlerFunc(handler))
+	c = s.Client()
+	c.Timeout = 10 * time.Second
 	for _, path := range []string{"/-1", "/-2", "/-3"} {
 		c.CloseIdleConnections()
 		r, err := c.Get(s.URL + path)

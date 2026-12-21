@@ -1,9 +1,10 @@
-// errorcheck -0 -l -d=nogcstack,nogcreport
+// errorcheck -goexperiment nohybridgc,noprocessheap -0 -l -d=nogcstack,nogcreport
 
 // Copyright 2026 The Go Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
+// Test stack bounds alone, without automatic region selection.
 package nogc
 
 // Unexpected diagnostics fail errorcheck. In particular, the first three

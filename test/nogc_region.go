@@ -1,9 +1,10 @@
-// run -gcflags=-d=nogcregion
+// run -goexperiment nohybridgc,noprocessheap -gcflags=-d=nogcregion
 
 // Copyright 2026 The Go Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
+// Exercise the fixed pool and its heap fallback, without OS-backed regions.
 package main
 
 import (
