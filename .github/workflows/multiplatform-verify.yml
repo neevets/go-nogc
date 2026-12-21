@@ -114,6 +114,14 @@ jobs:
             check_probe packet nogcRegionSlice
           fi
           "$go" build -o "$RUNNER_TEMP/api-check$suffix" misc/nogc/api/main.go
+          for attempt in 1 2 3; do
+            echo "Downloading botapi modules (attempt $attempt/3)"
+            if "$go" -C misc/nogc/botapi mod download; then
+              break
+            fi
+            if [[ "$attempt" == 3 ]]; then exit 1; fi
+            sleep 5
+          done
           "$go" -C misc/nogc/botapi test -mod=readonly -count=1 -timeout=2m .
           # Request one memory sample and close stdin so the worker shuts down.
           printf '\n' | "$go" -C misc/nogc/botapi run -mod=readonly . -worker
