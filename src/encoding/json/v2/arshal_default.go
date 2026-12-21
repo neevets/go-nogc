@@ -1896,7 +1896,7 @@ func makeInterfaceArshaler(t reflect.Type) *arshaler {
 	var whichMarshaler reflect.Type
 	for _, iface := range allMarshalerTypes {
 		if t.Implements(iface) {
-			whichMarshaler = t
+			whichMarshaler = iface
 			break
 		}
 	}
