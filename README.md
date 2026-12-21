@@ -154,12 +154,51 @@ See the [map ownership limits and paired results](doc/nogc-audit.md#local-json-m
 Run the [paired soak kit](misc/nogc/botapi/README.md#paired-24-hour-soak)
 after bootstrapping the fork. Set the official binary path and use a
 new CSV name. By default it runs two local servers for 24 hours and
-samples once a minute. The [published smoke run](doc/nogc-soak.csv)
-covers two minutes only.
+samples once a minute.
 
 ```sh
 STOCK_GO=/opt/go1.27.5/bin/go sh misc/nogc/soak.sh -csv soak.csv
 ```
+
+### 24-hour paired soak
+
+The [published 24-hour run](doc/nogc-soak.csv) built `0aa9008` and ran both servers
+side by side on an Oracle Cloud Linux/amd64 VM from 20 December
+19:00:14 UTC to 21 December 19:00:14 UTC, with `-duration 24h
+-interval 1m -clients 16 -rps 250` and `GOMAXPROCS=2`. Together they
+served 43,189,476 requests. The controller, which checks every response,
+ran to completion and wrote 1,440 samples per build. Route totals matched
+in every sample and the cumulative counters never decreased. A
+production Discord bot shared the host throughout.
+
+| 24 hours at 250 requests/s per build | Go 1.27.5 | hybridgc | Change |
+| --- | ---: | ---: | ---: |
+| Requests served | 21,594,658 | 21,594,818 | +0.00% |
+| RSS first sample | 17,116 KiB | 16,984 KiB | −0.77% |
+| RSS mean | 13,539 KiB | 13,668 KiB | +0.95% |
+| RSS final | 12,452 KiB | 12,668 KiB | +1.73% |
+| RSS maximum | 18,120 KiB | 18,396 KiB | +1.52% |
+| Mallocs per request | 34.86 | 21.64 | −37.93% |
+| TotalAlloc | 68.75 GiB | 54.94 GiB | −20.08% |
+| TotalAlloc per request | 3,418 B | 2,732 B | −20.09% |
+| NumGC | 26,532 | 21,792 | −17.87% |
+| PauseTotalNs | 25.905 s | 19.238 s | −25.74% |
+| Mean pause per cycle | 0.976 ms | 0.883 ms | −9.58% |
+| p50, median minute | 2,438 µs | 2,280 µs | −6.48% |
+| p99, median minute | 5,750 µs | 5,381 µs | −6.42% |
+| p99.9, median minute | 20,500 µs | 15,000 µs | −26.83% |
+| p99.9, worst minute | 196,000 µs | 202,000 µs | +3.06% |
+
+Counters are deltas from the initial sample to the final one. Latency
+rows summarize the 1,440 one-minute percentiles. Values of 10 ms and
+above are rounded to whole milliseconds, so the p99.9 change is coarse.
+Both builds had their worst minute at 00:07 UTC and their RSS fell
+by 3–4 MiB at 00:08, which points to host activity rather than either
+runtime. From hour 8 to the end, RSS rose by about 0.5 MiB in both
+builds while the median HeapAlloc stayed flat near 2.3 MB. Throughput
+was identical, so the target rate set the pace, not either server. The
+run used one host and one build of each toolchain. Repeat it on your own
+hardware and traffic before drawing conclusions.
 
 ## hybridgc — mixed HTTP traffic
 
@@ -222,3 +261,15 @@ supports the small Hello World example.
 This is an independent fork. See [upstream Go](https://go.googlesource.com/go),
 [official distributions](https://go.dev/dl/), [source installation](https://go.dev/doc/install/source)
 and the [BSD-style license](LICENSE).
+
+## Roadmap / Next Steps
+
+- **Generalize goroutine-local arenas beyond `net/http`.** Request-scoped
+  regions and slot reuse are wired into the HTTP/1 and TCP paths today.
+  The next step is to let other request/response loops (RPC servers,
+  WebSocket and Gateway readers, queue consumers) use the same ownership
+  checks without package-specific hooks, with the ordinary heap kept as
+  the fallback.
+- **Rebase onto Go 1.28 and later.** Track upstream releases, rerun the
+  hybrid, ownership and standalone regression scripts on each rebase, and
+  repeat the paired 24-hour soak against the matching official release.

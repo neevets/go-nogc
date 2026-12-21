@@ -563,12 +563,45 @@ a separate stock driver. The five routes cover certified GET and POST,
 dynamic JSON, Gateway ingestion and Fiber status. The controller checks
 each response, samples memory over pipes and reads process RSS from procfs.
 
-The [two-minute smoke run](nogc-soak.csv) completed 119,686 stock and
-119,677 hybrid responses. Route totals matched both intervals and
-cumulative counters were monotone. Final RSS was 17,832 versus 17,624
-KiB. Other tests ran on the host during part of this check. It verifies
-sampling and validation only. A 24-hour stability claim requires a full
-run. The short race-instrumented server check used a separate CSV.
+The [published 24-hour run](nogc-soak.csv) built `0aa9008` and ran both servers
+side by side on an Oracle Cloud Linux/amd64 VM from 20 December
+19:00:14 UTC to 21 December 19:00:14 UTC, with `-duration 24h
+-interval 1m -clients 16 -rps 250` and `GOMAXPROCS=2`. Together they
+served 43,189,476 requests. The controller, which checks every response,
+ran to completion and wrote 1,440 samples per build. Route totals matched
+in every sample and the cumulative counters never decreased. A
+production Discord bot shared the host throughout.
+
+| 24 hours at 250 requests/s per build | Go 1.27.5 | hybridgc | Change |
+| --- | ---: | ---: | ---: |
+| Requests served | 21,594,658 | 21,594,818 | +0.00% |
+| RSS first sample | 17,116 KiB | 16,984 KiB | −0.77% |
+| RSS mean | 13,539 KiB | 13,668 KiB | +0.95% |
+| RSS final | 12,452 KiB | 12,668 KiB | +1.73% |
+| RSS maximum | 18,120 KiB | 18,396 KiB | +1.52% |
+| Mallocs per request | 34.86 | 21.64 | −37.93% |
+| TotalAlloc | 68.75 GiB | 54.94 GiB | −20.08% |
+| TotalAlloc per request | 3,418 B | 2,732 B | −20.09% |
+| NumGC | 26,532 | 21,792 | −17.87% |
+| PauseTotalNs | 25.905 s | 19.238 s | −25.74% |
+| Mean pause per cycle | 0.976 ms | 0.883 ms | −9.58% |
+| p50, median minute | 2,438 µs | 2,280 µs | −6.48% |
+| p99, median minute | 5,750 µs | 5,381 µs | −6.42% |
+| p99.9, median minute | 20,500 µs | 15,000 µs | −26.83% |
+| p99.9, worst minute | 196,000 µs | 202,000 µs | +3.06% |
+
+Counters are deltas from the initial sample to the final one. Latency
+rows summarize the 1,440 one-minute percentiles. Values of 10 ms and
+above are rounded to whole milliseconds, so the p99.9 change is coarse.
+Both builds had their worst minute at 00:07 UTC and their RSS fell
+by 3–4 MiB at 00:08, which points to host activity rather than either
+runtime. From hour 8 to the end, RSS rose by about 0.5 MiB in both
+builds while the median HeapAlloc stayed flat near 2.3 MB. Throughput
+was identical, so the target rate set the pace, not either server. The
+run used one host and one build of each toolchain. Repeat it on your own
+hardware and traffic before drawing conclusions.
+
+The short race-instrumented server check used a separate CSV.
 
 The module built with CGO disabled under both toolchains. The concurrent
 integration and histogram tests passed three times with the race detector.
