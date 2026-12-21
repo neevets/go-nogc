@@ -28,22 +28,23 @@ a safe reuse opportunity. Neither speedups nor smaller binaries are guaranteed.
 
 | Target | api and botapi | Native execution | Byte regions | HTTP/1 and TCP slot reuse |
 | --- | --- | --- | --- | --- |
-| linux/amd64 | Built and tested locally | ✅ [Verified in CI](https://github.com/neevets/go-nogc/actions/runs/50767992261/job/156663379159) | Static pool and OS fallback | Eligible |
-| linux/arm64 | Cross-linked | Pending | Static pool and GC fallback | Off |
-| darwin/amd64 | Cross-linked | Pending | Static pool and GC fallback | Off |
-| darwin/arm64 | Cross-linked and built natively | ✅ [Verified in CI](https://github.com/neevets/go-nogc/actions/runs/50767992261/job/156663379288) | Static pool and GC fallback | Off |
-| windows/amd64 | Cross-linked and built natively | ✅ [Verified in CI](https://github.com/neevets/go-nogc/actions/runs/50767992261/job/156663378887) | Static pool and GC fallback | Off |
+| linux/amd64 | Built and tested locally | ✅ [Verified in CI](https://github.com/neevets/go-nogc/actions/runs/50770902395/job/156681917987) | Static pool and OS fallback | Eligible |
+| linux/arm64 | Cross-linked and built natively | ✅ [Verified in CI](https://github.com/neevets/go-nogc/actions/runs/50770902395/job/156681916944) | Static pool and GC fallback | Off |
+| darwin/amd64 | Cross-linked and built natively | ✅ [Verified in CI](https://github.com/neevets/go-nogc/actions/runs/50770902395/job/156682006658) | Static pool and GC fallback | Off |
+| darwin/arm64 | Cross-linked and built natively | ✅ [Verified in CI](https://github.com/neevets/go-nogc/actions/runs/50770902395/job/156681914255) | Static pool and GC fallback | Off |
+| windows/amd64 | Cross-linked and built natively | ✅ [Verified in CI](https://github.com/neevets/go-nogc/actions/runs/50770902395/job/156681985649) | Static pool and GC fallback | Off |
 
-The [native workflow](../.github/workflows/multiplatform-verify.yml) bootstrapped the fork with Go 1.26.12 on
-[three GitHub-hosted runners](https://github.com/neevets/go-nogc/actions/runs/50767992261). Each runner checked its host and
-target architecture, ran the map and packet probes with `hybridgc`,
-built `api`, ran the `botapi` tests and sampled the worker once.
+The [native workflow](../.github/workflows/multiplatform-verify.yml) built the fork with Go 1.26.12 on
+[five GitHub-hosted runners](https://github.com/neevets/go-nogc/actions/runs/50770902395). Each runner checked that the
+host and target architectures matched. It inspected the map and packet
+binaries for the expected hybrid memory helpers, then ran both probes.
+It also built `api`, ran the `botapi` tests and sampled the worker once.
 The build times below were measured separately on Linux/amd64.
 
-All five targets support typed per-P map reuse. Native socket code stays
-on Linux/amd64. The macOS and Windows benchmark builds expose the worker
-only. The paired controller reads Linux process statistics. Cross-linking
-does not establish native runtime correctness or performance.
+All five targets support typed per-P map reuse. Only Linux/amd64 uses
+the native HTTP/1 and TCP slot optimizations. The paired soak controller
+reads Linux process statistics. The macOS and Windows builds expose
+the worker only.
 
 ## Compile-time & Binary Overhead
 
