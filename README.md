@@ -221,9 +221,9 @@ connection alternated between certified and dynamic handlers.
 
 ![Server memory, GC cycles and allocated bytes on mixed HTTP traffic](doc/nogc-hybrid.svg)
 
-Both servers settled near 14 MiB. The hybrid build reduced allocation
-traffic and collection frequency. It retained about 45 KiB more heap
-after two post-run collections. Median latency increased slightly.
+**In short:** both builds use about the same memory, near 14 MiB. The
+fork runs the garbage collector 65% less often (402 vs 1,154 cycles) and
+allocates 63% less memory per request (1,038 B vs 2,836 B).
 
 In a separate **10 million request** run without restarting the servers,
 hybridgc used 65.06% fewer GC cycles but served 5.59% fewer requests/s
@@ -236,25 +236,27 @@ in GC activity across the two workloads. The speedup did not persist.
 
 ## processheap — bounded requests
 
-In the earlier [bounded POST test](doc/nogc-audit.md#bounded-post-and-json-decoding),
-the server decoded small JSON records with a 4 KiB input limit. This
-workload exercised private handlers only. With dynamic requests, ordinary
-heap allocations can accumulate indefinitely in this profile.
-
 ![Earlier processheap measurements with bounded JSON POST bodies](doc/nogc-api.svg)
+
+**In short:** on the left, an earlier build (`d0dcfd6`) grew to 303 MiB
+over 100,000 POSTs, while reusing the request body keeps the fork flat at
+7.74 MiB. On the right, after 1,000,000 POSTs the fork ends at 7.96 MiB
+against 13.75 MiB for Go. Opening a new connection every 10 requests
+raises it to 10.16 MiB. This profile never frees ordinary heap memory, so
+it only stays flat for small, bounded requests like these
+([details](doc/nogc-audit.md#bounded-post-and-json-decoding)).
 
 ## nogc — standalone programs
 
-The [standalone audit](doc/nogc-audit.md#reproduce) checks the reachable
-code and rejects unsupported imports and operations. The three probes below
-used identical source and release flags for both builds and produced
-matching output. These are executable sizes on disk.
-
 ![Release file sizes for packet, library and text probes](doc/nogc-strict.svg)
 
-The strict target has a fixed stack, a restricted set of library calls and
-bounded cooperative workers. A separate [Windows/amd64 console probe](doc/nogc-audit.md#windows-console-probe)
-supports the small Hello World example.
+**In short:** the same three programs are about 1,200 KiB with Go and
+28–52 KiB with the fork, roughly 23–42× smaller. This is file size on
+disk, not memory use. The trade-off is a restricted runtime: a fixed
+stack, a limited set of library calls and simple cooperative workers.
+Both builds used the same source and flags and printed the same output
+([standalone audit](doc/nogc-audit.md#reproduce),
+[Windows console probe](doc/nogc-audit.md#windows-console-probe)).
 
 ## Upstream
 
