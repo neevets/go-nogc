@@ -25,6 +25,12 @@ jobs:
           - os: ubuntu-latest
             name: Linux AMD64
             target: linux/amd64
+          - os: ubuntu-24.04-arm
+            name: Linux ARM64
+            target: linux/arm64
+          - os: macos-26-intel
+            name: macOS Intel (AMD64)
+            target: darwin/amd64
           - os: macos-latest
             name: macOS Apple Silicon (ARM64)
             target: darwin/arm64
@@ -90,8 +96,23 @@ jobs:
           test "$host" = "$EXPECTED_TARGET"
           test "$target" = "$host"
           dir=src/cmd/compile/internal/test/testdata/nogc
-          "$go" run "$dir/hybridmap/main.go"
-          "$go" run "$dir/packet/main.go"
+          # Check the same binaries we execute. A normal heap fallback can
+          # produce identical results without exercising the hybrid helpers.
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          check_probe() {
+            local exe="$tmp/$1$suffix"
+            "$go" build -o "$exe" "$dir/$1/main.go"
+            "$go" tool nm "$exe" > "$tmp/symbols"
+            grep -E " T runtime[.]${2}$" "$tmp/symbols"
+            "$exe"
+          }
+          check_probe hybridmap hybridMapGet
+          if [[ "$target" == linux/amd64 ]]; then
+            check_probe packet nogcRegionSliceOS
+          else
+            check_probe packet nogcRegionSlice
+          fi
           "$go" build -o "$RUNNER_TEMP/api-check$suffix" misc/nogc/api/main.go
           "$go" -C misc/nogc/botapi test -mod=readonly -count=1 -timeout=2m .
           # Request one memory sample and close stdin so the worker shuts down.
